@@ -11,7 +11,9 @@ import type { ReopeningEstimate, ReopeningUnavailable } from './shared-types.js'
  * City holiday, so a dry Saturday still waits for Monday, and rain in
  * between still counts. The score must also have been zero the day
  * before, so the trails were dry a full extra day first: we err on
- * staying closed rather than giving false hope.
+ * staying closed rather than giving false hope. The day after the
+ * reopening must not be a rain day either: the City won't open the
+ * trails when rain is coming the next day.
  *
  * The constants are rough first guesses, not calibrated — the real
  * calibration is the site's own closure history, which is a follow-up
@@ -27,6 +29,8 @@ const DRYING_PER_DAY_IN = 0.7;
 const SUNNY_HOURS = 6;
 // wetness saturates: beyond this, extra rain runs off instead of adding drying time
 const MAX_WETNESS_IN = 3;
+// a day with this much rain or more counts as a rain day
+const RAIN_DAY_IN = 0.1;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -103,7 +107,8 @@ export function estimateReopening(days: DayWeather[], closedSince: string, today
 	let wetness = 0;
 	let dryDays = 0;
 	let estimatedDate: string | null = null;
-	for (const day of sorted) {
+	for (let i = 0; i < sorted.length; i++) {
+		const day = sorted[i];
 		if (day.date < start) continue;
 		wetness = Math.max(0, wetness + day.precipitationIn - dryingInches(day));
 		wetness = Math.min(wetness, MAX_WETNESS_IN);
@@ -112,8 +117,13 @@ export function estimateReopening(days: DayWeather[], closedSince: string, today
 		// on a day the City can actually open the trails, and the loop
 		// keeps going past a dry weekend/holiday so rain in between counts.
 		// It also has to be the second dry day in a row, so the trails
-		// were dry a full extra day before we call the reopening.
-		if (estimatedDate === null && day.date >= today && wetness === 0 && dryDays > 1 && isCityBusinessDay(day.date)) {
+		// were dry a full extra day before we call the reopening, and the
+		// day after must not be a rain day, so the City isn't opening
+		// into rain the next day. A missing next day (the end of the
+		// forecast) doesn't block it.
+		const nextDay = sorted[i + 1];
+		const rainNextDay = nextDay !== undefined && nextDay.precipitationIn >= RAIN_DAY_IN;
+		if (estimatedDate === null && day.date >= today && wetness === 0 && dryDays > 1 && isCityBusinessDay(day.date) && !rainNextDay) {
 			estimatedDate = day.date;
 		}
 	}

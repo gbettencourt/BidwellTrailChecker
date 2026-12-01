@@ -263,5 +263,97 @@ describe('reopening', () => {
 			expect(estimate.sunnyDays).toBe(5);
 			expect(estimate.highTempF).toBe(60.7);
 		});
+
+		test('skips a reopening when rain falls the next day', () => {
+			// same wet week as the first test, but 0.7 in falls the day
+			// after the would-be reopening, so the estimate waits for the
+			// next dry stretch instead: Monday Nov 30
+			const days = [
+				dry('2026-11-09'),
+				dry('2026-11-10'),
+				dry('2026-11-11'),
+				dry('2026-11-12'),
+				dry('2026-11-13'),
+				dry('2026-11-14'),
+				day('2026-11-15', 1.0, 0, 50),
+				day('2026-11-16', 0.5, 0, 50),
+				day('2026-11-17', 0, 2, 52),
+				day('2026-11-18', 0.7, 0, 49),
+				day('2026-11-19', 0, 1, 52),
+				day('2026-11-20', 0, 7, 54),
+				day('2026-11-21', 0, 8, 56),
+				day('2026-11-22', 0, 6, 55),
+				day('2026-11-23', 0, 7, 55),
+				day('2026-11-24', 0, 7, 55),
+				day('2026-11-25', 0, 7, 55),
+				day('2026-11-26', 0.7, 0, 50),
+				dry('2026-11-27'),
+				dry('2026-11-28'),
+				dry('2026-11-29'),
+				dry('2026-11-30'),
+				dry('2026-12-01')
+			];
+			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			expect(estimate.estimatedDate).toBe('2026-11-30');
+		});
+
+		test('a tenth of an inch the next day still counts as rain', () => {
+			// same setup, but only 0.1 in the day after the would-be
+			// reopening: still a rain day, so the estimate moves to Nov 30
+			const days = [
+				dry('2026-11-09'),
+				dry('2026-11-10'),
+				dry('2026-11-11'),
+				dry('2026-11-12'),
+				dry('2026-11-13'),
+				dry('2026-11-14'),
+				day('2026-11-15', 1.0, 0, 50),
+				day('2026-11-16', 0.5, 0, 50),
+				day('2026-11-17', 0, 2, 52),
+				day('2026-11-18', 0.7, 0, 49),
+				day('2026-11-19', 0, 1, 52),
+				day('2026-11-20', 0, 7, 54),
+				day('2026-11-21', 0, 8, 56),
+				day('2026-11-22', 0, 6, 55),
+				day('2026-11-23', 0, 7, 55),
+				day('2026-11-24', 0, 7, 55),
+				day('2026-11-25', 0, 7, 55),
+				day('2026-11-26', 0.1, 0, 50),
+				dry('2026-11-27'),
+				dry('2026-11-28'),
+				dry('2026-11-29'),
+				dry('2026-11-30'),
+				dry('2026-12-01')
+			];
+			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			expect(estimate.estimatedDate).toBe('2026-11-30');
+		});
+
+		test('a trace of rain the next day does not block the reopening', () => {
+			// 0.05 in the day after the reopening is a trace, not a rain
+			// day, so the estimate stays Wednesday Nov 25
+			const days = [
+				dry('2026-11-09'),
+				dry('2026-11-10'),
+				dry('2026-11-11'),
+				dry('2026-11-12'),
+				dry('2026-11-13'),
+				dry('2026-11-14'),
+				day('2026-11-15', 1.0, 0, 50),
+				day('2026-11-16', 0.5, 0, 50),
+				day('2026-11-17', 0, 2, 52),
+				day('2026-11-18', 0.7, 0, 49),
+				day('2026-11-19', 0, 1, 52),
+				day('2026-11-20', 0, 7, 54),
+				day('2026-11-21', 0, 8, 56),
+				day('2026-11-22', 0, 6, 55),
+				day('2026-11-23', 0, 7, 55),
+				day('2026-11-24', 0, 7, 55),
+				day('2026-11-25', 0, 7, 55),
+				day('2026-11-26', 0.05, 8, 60)
+			];
+			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			expect(estimate.estimatedDate).toBe('2026-11-25');
+		});
 	});
 });
