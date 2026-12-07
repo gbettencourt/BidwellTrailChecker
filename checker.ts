@@ -93,12 +93,15 @@ export default class Checker {
 
 			await recordStatus(trailStatus, 'auto').catch((e) => logError('error recording status history', e));
 
-			if (trailStatus != this.config.lastStatus && this.config.lastStatus != 'NULL') {
-				await this.sendNotifications(trailStatus);
-			}
-
+			// publish the new status before notifying, so anyone clicking
+			// through from an alert sees the status the alert describes
+			const previousStatus = this.config.lastStatus;
 			this.config.lastStatus = trailStatus;
 			this.config.lastCheck = new Date();
+
+			if (trailStatus != previousStatus && previousStatus != 'NULL') {
+				await this.sendNotifications(trailStatus);
+			}
 		} catch (e) {
 			this.reportCheckFailure(`error checking status: ${e}`);
 		} finally {
