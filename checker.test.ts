@@ -132,6 +132,17 @@ describe('checker', () => {
 		expect(readHistory().events.length).toBe(1);
 		expect(readHistory().events[0].status).toBe('Closed');
 	});
+	test('site shows the new status while notifications are still sending', async () => {
+		const checker = stubbedChecker();
+		checker.config.lastStatus = 'Open';
+		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('CLOSED', 'CLOSED') });
+		let statusDuringSend: string | undefined;
+		checker.sendNotifications = async () => {
+			statusDuringSend = checker.currentStatus().trailStatus;
+		};
+		await checker.fetchStatus();
+		expect(statusDuringSend).toBe('Closed');
+	});
 	test('no change sends nothing', async () => {
 		const checker = stubbedChecker();
 		checker.config.lastStatus = 'Closed';
