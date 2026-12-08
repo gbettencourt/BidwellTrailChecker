@@ -129,7 +129,7 @@ export const SignUp: React.FC<{ initialData?: AppInitialData }> = ({ initialData
 					</Stack>
 				) : (
 					<>
-						<Typography variant="h5" component="h1">
+						<Typography variant="h5" component="h2">
 							Get notified
 						</Typography>
 						<Typography color="text.secondary" sx={{ mt: 0.5, mb: 3 }}>

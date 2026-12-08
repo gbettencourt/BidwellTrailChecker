@@ -115,7 +115,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({ status, lastCheck, loadi
 				overflow: 'hidden',
 				background: `linear-gradient(135deg, color-mix(in srgb, ${tint} 14%, transparent), transparent 70%)`
 			}}>
-			<Typography variant="overline" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: '0.1em' }}>
+			<Typography variant="overline" component="h1" color="text.secondary" sx={{ fontWeight: 600, letterSpacing: '0.1em' }}>
 				Upper Bidwell Park trails
 			</Typography>
 			{loading ? (
