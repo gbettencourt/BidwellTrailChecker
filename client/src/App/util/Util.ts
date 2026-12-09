@@ -43,7 +43,7 @@ export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const TRAIL_PAGE_URL =
-	'https://chico.ca.us/Our-Community/Parks-Recreation-and-Experience-the-Outdoors/Park-Trails/Trail-Gate--Facility-Status-and-Hours/index.html';
+	'https://chicoca.gov/Our-Community/Parks-Recreation-and-Experience-the-Outdoors/Park-Trails/Trail-Gate--Facility-Status-and-Hours/';
 
 // e.g. "45 minutes", "5 hours", "3 days"
 export const formatDuration = (ms: number): string => {
