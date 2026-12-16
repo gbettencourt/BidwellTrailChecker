@@ -8,6 +8,8 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { logInfo } from './logger.js';
 import type Checker from './checker.js';
+import type { CurrentStatusModule } from './current-status.js';
+import type { CurrentStatus, OverrideValue } from './shared-types.js';
 import type { User } from './db.js';
 
 let tmp: string;
@@ -16,18 +18,15 @@ let originalConsole: { log: typeof console.log; warn: typeof console.warn; error
 let server: Server;
 let baseUrl: string;
 let token: string;
-let readOverride: typeof import('./override-util.js').readOverride;
 
-const manualOverrideCalls: string[] = [];
+const assertOverrideCalls: string[] = [];
+const clearOverrideCalls: number[] = [];
 const fetchStatusCalls: number[] = [];
 const sendStatusEmailCalls: { status: string; user: User }[] = [];
 const sendSmsCalls: { phone: string; body: string }[] = [];
 
 // the router only needs the checker methods its routes call
 const stubChecker = {
-	manualOverride: (value: string) => {
-		manualOverrideCalls.push(value);
-	},
 	fetchStatus: async () => {
 		fetchStatusCalls.push(1);
 	},
@@ -38,6 +37,22 @@ const stubChecker = {
 	sendSms: async (phone: string, body: string) => {
 		sendSmsCalls.push({ phone, body });
 		return { sid: 'SMstub' };
+	}
+};
+
+// a stand-in current-status module recording what the routes ask of it
+const stubStatus = {
+	state: { status: 'Unknown', since: null, source: null, override: 'auto', lastCheck: null } as CurrentStatus,
+	current() {
+		return this.state;
+	},
+	async assertOverride(value: 'open' | 'closed') {
+		assertOverrideCalls.push(value);
+		this.state = { ...this.state, status: value === 'open' ? 'Open' : 'Closed', override: value, source: 'manual' };
+	},
+	async clearOverride() {
+		clearOverrideCalls.push(1);
+		this.state = { ...this.state, override: 'auto' as OverrideValue };
 	}
 };
 
@@ -67,13 +82,11 @@ describe('admin-router', () => {
 		console.warn = () => {};
 		console.error = () => {};
 		seedDb();
-		// import after env + chdir: the router reads ADMIN_PASSWORD/ADMIN_SECRET at
-		// import time, and override-util fixes its data file path at import time
+		// import after env: the router reads ADMIN_PASSWORD/ADMIN_SECRET at import time
 		const { default: adminRouter } = await import('./admin-router.js');
-		({ readOverride } = await import('./override-util.js'));
 		const app = express();
 		app.use(express.json());
-		app.use('/api/admin', adminRouter(stubChecker as unknown as Checker));
+		app.use('/api/admin', adminRouter(stubChecker as unknown as Checker, stubStatus as unknown as CurrentStatusModule));
 		server = app.listen(0);
 		await new Promise<void>((resolve) => server.once('listening', resolve));
 		baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin`;
@@ -97,7 +110,9 @@ describe('admin-router', () => {
 		fs.rmSync(tmp, { recursive: true, force: true });
 	});
 	beforeEach(() => {
-		manualOverrideCalls.length = 0;
+		assertOverrideCalls.length = 0;
+		clearOverrideCalls.length = 0;
+		stubStatus.state = { status: 'Unknown', since: null, source: null, override: 'auto', lastCheck: null };
 		fetchStatusCalls.length = 0;
 		sendStatusEmailCalls.length = 0;
 		sendSmsCalls.length = 0;
@@ -160,22 +175,23 @@ describe('admin-router', () => {
 	test('override rejects invalid values and applies valid ones', async () => {
 		const bad = await postJson(`${baseUrl}/override`, { value: 'bogus' }, authHeaders());
 		expect(bad.status).toBe(400);
-		expect(manualOverrideCalls.length).toBe(0);
+		expect(assertOverrideCalls.length).toBe(0);
 		const closed = await postJson(`${baseUrl}/override`, { value: 'closed' }, authHeaders());
 		expect(closed.status).toBe(200);
-		expect(await closed.json()).toEqual({ ok: true });
-		expect(manualOverrideCalls).toEqual(['closed']);
-		expect(readOverride()).toBe('closed');
+		expect(((await closed.json()) as { current: unknown }).current).toMatchObject({ status: 'Closed', override: 'closed' });
+		expect(assertOverrideCalls).toEqual(['closed']);
 		const auto = await postJson(`${baseUrl}/override`, { value: 'auto' }, authHeaders());
 		expect(auto.status).toBe(200);
-		// auto does not trigger a manual override
-		expect(manualOverrideCalls).toEqual(['closed']);
-		expect(readOverride()).toBe('auto');
+		// returning to auto clears the override and checks the City page right away
+		expect(clearOverrideCalls.length).toBe(1);
+		expect(fetchStatusCalls.length).toBe(1);
+		expect(stubStatus.state.override).toBe('auto');
 	});
-	test('status returns the current override', async () => {
+	test('status returns the override and the current status', async () => {
+		stubStatus.state = { status: 'Closed', since: '2026-11-16T12:00:00Z', source: 'manual', override: 'closed', lastCheck: null };
 		const res = await fetch(`${baseUrl}/status`, { headers: authHeaders() });
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ override: 'auto' });
+		expect(await res.json()).toEqual({ override: 'closed', current: stubStatus.state });
 	});
 	test('users lists subscriber emails', async () => {
 		const res = await fetch(`${baseUrl}/users`, { headers: authHeaders() });
@@ -216,8 +232,15 @@ describe('admin-router', () => {
 	test('refresh triggers a status check', async () => {
 		const res = await fetch(`${baseUrl}/refresh`, { method: 'POST', headers: authHeaders() });
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ok: true });
+		expect(((await res.json()) as { ok: boolean }).ok).toBe(true);
 		expect(fetchStatusCalls.length).toBe(1);
+	});
+	test('refresh under an override says so instead of silently doing nothing', async () => {
+		stubStatus.state = { ...stubStatus.state, status: 'Closed', override: 'closed' };
+		const res = await fetch(`${baseUrl}/refresh`, { method: 'POST', headers: authHeaders() });
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as { error: string }).error).toMatch(/Override is set to closed/);
+		expect(fetchStatusCalls.length).toBe(0);
 	});
 	test('login locks out after five failures', async () => {
 		for (let i = 0; i < 5; i++) {

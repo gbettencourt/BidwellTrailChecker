@@ -1,4 +1,5 @@
 import type { User } from './db.js';
+import type { TrailStatus } from './shared-types.js';
 import { unsubscribePageUrl } from './unsubscribe.js';
 import { escapeHtml } from './shared/escape-html.js';
 
@@ -58,7 +59,7 @@ View trail status & map: ${process.env.APP_URL}
 You're getting this because ${user.email} signed up for Bidwell Trail Checker alerts.
 Unsubscribe: ${unsubscribePageUrl(user)}`;
 
-export function statusChangeEmail(status: string, user: User): Email {
+export function statusChangeEmail(status: TrailStatus, user: User): Email {
 	const closed = status === 'Closed';
 	const heading = closed ? 'The Upper Park trails just closed' : 'The Upper Park trails are open again';
 	const detail = closed
@@ -75,7 +76,7 @@ export function statusChangeEmail(status: string, user: User): Email {
 	};
 }
 
-export function welcomeEmail(status: string, user: User): Email {
+export function welcomeEmail(status: TrailStatus | 'Unknown', user: User): Email {
 	const known = status === 'Open' || status === 'Closed';
 	const heading = "You're signed up for trail alerts";
 	const detail = known

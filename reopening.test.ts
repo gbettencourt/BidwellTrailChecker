@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { dryingInches, estimateReopening, isCityBusinessDay } from './reopening.js';
+import { dryingInches, estimateReopening, getReopeningEstimate, isCityBusinessDay } from './reopening.js';
+import type { CurrentStatus } from './shared-types.js';
 import type { DayWeather } from './weather.js';
 
 const day = (date: string, precipitationIn: number, sunshineHours: number, maxTempF: number | null): DayWeather => ({
@@ -354,6 +355,24 @@ describe('reopening', () => {
 			];
 			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-25');
+		});
+	});
+
+	describe('getReopeningEstimate', () => {
+		const current = (status: CurrentStatus['status'], since: string | null): CurrentStatus => ({
+			status,
+			since,
+			source: since ? 'auto' : null,
+			override: 'auto',
+			lastCheck: null
+		});
+
+		test('unavailable while open or unknown, without fetching weather', async () => {
+			const fetchImpl = (async () => {
+				throw new Error('should not fetch');
+			}) as unknown as typeof fetch;
+			expect(await getReopeningEstimate(current('Open', '2026-12-07T12:00:00Z'), fetchImpl)).toEqual({ available: false });
+			expect(await getReopeningEstimate(current('Unknown', null), fetchImpl)).toEqual({ available: false });
 		});
 	});
 });

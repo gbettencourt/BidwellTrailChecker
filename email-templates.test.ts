@@ -19,7 +19,7 @@ describe('email-templates', () => {
 		expect(email.text.includes(unsubscribePageUrl(user))).toBeTruthy();
 	});
 	test('welcome email for an unknown status omits the current status', () => {
-		const email = welcomeEmail('NULL', user);
+		const email = welcomeEmail('Unknown', user);
 		expect(email.html.includes('currently')).toBeFalsy();
 		expect(email.text).toMatch(/as soon as the trail status changes/);
 		expect(email.html.includes('background:#5f6b66')).toBeTruthy();
