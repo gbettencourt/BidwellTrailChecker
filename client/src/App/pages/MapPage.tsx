@@ -12,7 +12,7 @@ const TrailMap = lazy(() => import('./TrailMap'));
 // (see index.ts GET /map) instead of appearing only after the Leaflet
 // chunk loads and a status fetch completes.
 export const MapPage: React.FC<{ initialData?: AppInitialData }> = ({ initialData }) => {
-	const { status, retry: fetchStatus } = useTrailStatus(initialData);
+	const { status, retry: fetchStatus } = useTrailStatus(initialData?.currentStatus);
 
 	return (
 		<Stack spacing={2.5}>

@@ -15,7 +15,6 @@ import { fileURLToPath } from 'url';
 import adminRouter from './admin-router.js';
 import { logError, logInfo, logWarn } from './logger.js';
 import { CurrentStatusModule } from './current-status.js';
-import type { TrailStatus } from './shared-types.js';
 import { getReopeningEstimate } from './reopening.js';
 import { renderPage } from './seo.js';
 import { renderApp, renderPageContent, renderPageMetadata } from './ssr-renderer.js';
@@ -82,12 +81,8 @@ async function getShellHtml(): Promise<string> {
 // the server-seeded data for the two full-SSR routes; only the homepage
 // also names the address alerts come from
 async function buildInitialData(includeEmail: boolean) {
-	const current = status.current();
 	return {
-		trailStatus: current.status,
-		lastCheck: current.lastCheck ?? '',
-		statusSince:
-			current.since && current.source ? { status: current.status as TrailStatus, at: current.since, source: current.source } : null,
+		currentStatus: status.current(),
 		captchaCode: randomInt(1000, 9999),
 		renderedAt: Date.now(),
 		siteUrl: seoSiteUrl,

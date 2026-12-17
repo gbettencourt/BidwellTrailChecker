@@ -1,10 +1,10 @@
 // keep the .js extension: the server imports this type under nodenext
-import type { StatusEvent } from '../../../shared-types.js';
+import type { CurrentStatus } from '../../../shared-types.js';
 
 export type AppInitialData = {
-	trailStatus: string;
-	lastCheck: string;
-	statusSince: StatusEvent | null;
+	// the whole Current status, as the current-status module asserts it —
+	// the client reads it, it does not reconcile pieces of it
+	currentStatus: CurrentStatus;
 	captchaCode: number;
 	renderedAt: number;
 	siteUrl: string;
