@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import adminRouter from './admin-router.js';
 import { logError, logInfo, logWarn } from './logger.js';
 import { CurrentStatusModule } from './current-status.js';
+import { NotificationsModule } from './notifications.js';
 import { getReopeningEstimate } from './reopening.js';
 import { renderPage } from './seo.js';
 import { renderApp, renderPageContent, renderPageMetadata } from './ssr-renderer.js';
@@ -23,31 +24,30 @@ import { verifyUnsubscribeToken } from './unsubscribe.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const seoSiteUrl = process.env.APP_URL || 'https://www.chicomtb.com';
 
-// Current status has one owner (current-status.ts); fetching, delivery,
-// and check-health stay in Checker. The closures break the construction
-// circle: the module notifies through the checker, and the checker
-// observes checked statuses into the module.
+// Each concern has one owner: current status (current-status.ts),
+// subscribers (subscribers.ts), delivery (notifications.ts); Checker
+// only checks. The closures break the construction circle: the status
+// module notifies through the notifications module, which is built
+// after it.
 const status = new CurrentStatusModule({
-	notify: (trailStatus) => checker.sendNotifications(trailStatus),
+	notify: (trailStatus) => notifications.notifyStatusChange(trailStatus),
 	onHistoryError: (error) => {
-		void checker.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: 'Trail Checker: status history unreadable',
-			text: `history.json could not be read at startup, so the site is running without recorded history and history writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
-		});
+		void notifications.sendAdminEmail(
+			'Trail Checker: status history unreadable',
+			`history.json could not be read at startup, so the site is running without recorded history and history writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
+		);
 	}
 });
-// the subscriber list has one owner too (subscribers.ts)
 const subscribers = new SubscribersModule({
 	onError: (error) => {
-		void checker.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: 'Trail Checker: subscriber list unreadable',
-			text: `db.json could not be read at startup, so the site is running with no subscribers and subscriber writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
-		});
+		void notifications.sendAdminEmail(
+			'Trail Checker: subscriber list unreadable',
+			`db.json could not be read at startup, so the site is running with no subscribers and subscriber writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
+		);
 	}
 });
-const checker = new Checker(status, subscribers, false);
+const notifications = new NotificationsModule({ subscribers, status });
+const checker = new Checker(status, notifications, false);
 // load history + override and subscribers before serving or checking, so
 // the first page view and the first check start from the real state
 await status.init();
@@ -173,7 +173,7 @@ app.post(
 		}
 
 		try {
-			await checker.sendTrailReport({
+			await notifications.sendTrailReport({
 				type: req.body.type,
 				location: req.body.location.trim(),
 				details: req.body.type === 'issue' ? req.body.details.trim() : undefined,
@@ -218,8 +218,8 @@ app.post(
 			);
 
 			//send confirmation emails (errors are logged inside the checker)
-			checker.sendNewUserNotification(subscriber.email, subscriber.phone, created ? undefined : subscriber);
-			checker.sendRegEmail(subscriber);
+			notifications.notifyAdminSignup(subscriber, created);
+			notifications.sendWelcome(subscriber);
 
 			res.send({
 				success: true
@@ -252,7 +252,7 @@ app.post('/api/rmemail', [check('email').isEmail()], async (req: Request, res: R
 		logError('Failed to remove subscriber', error);
 		return res.status(500).json({ success: false, error: 'Unsubscribe is temporarily unavailable.' });
 	}
-	checker.sendUserUnsubNotification(email);
+	notifications.notifyAdminUnsubscribe(email);
 	res.send({
 		success: true
 	});
@@ -269,7 +269,7 @@ async function unsubscribeFromLink(id: unknown, token: unknown) {
 
 	logInfo(`unsubscribing via email link, email=${user.email}`);
 	await subscribers.removeById(user.id);
-	checker.sendUserUnsubNotification(user.email);
+	notifications.notifyAdminUnsubscribe(user.email);
 	return true;
 }
 
@@ -284,7 +284,7 @@ app.post('/api/unsubscribe/oneclick', express.urlencoded({ extended: false }), a
 	res.sendStatus(ok ? 200 : 400);
 });
 
-app.use('/api/admin', adminRouter(checker, status, subscribers));
+app.use('/api/admin', adminRouter(checker, status, subscribers, notifications));
 
 // Handles any requests that don't match the ones above
 app.get(/.*/, (req, res) => {

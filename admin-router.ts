@@ -4,12 +4,14 @@ import type { CurrentStatusModule } from './current-status.js';
 import type { OverrideValue } from './shared-types.js';
 import Checker from './checker.js';
 import type { Subscriber, SubscribersModule } from './subscribers.js';
+import type { NotificationsModule } from './notifications.js';
 import { getLatestLogId, getLogEntries, logError, logInfo } from './logger.js';
 
 const router = express.Router();
 let checker: Checker;
 let status: CurrentStatusModule;
 let subscribers: SubscribersModule;
+let notifications: NotificationsModule;
 
 /**
  * ===== CONFIG =====
@@ -150,7 +152,7 @@ router.post('/test-email', async (req, res) => {
 			return res.status(result.status).json({ error: result.error });
 		}
 
-		const info = await checker.sendStatusEmail(status === 'open' ? 'Open' : 'Closed', result.admin);
+		const info = await notifications.sendStatusEmail(status === 'open' ? 'Open' : 'Closed', result.admin);
 		logInfo(`Admin test email sent: ${info.messageId}`);
 		res.json({ ok: true });
 	} catch (error) {
@@ -181,7 +183,7 @@ router.post('/test-sms', async (_req, res) => {
 			return res.status(500).json({ error: 'The admin account has an invalid phone number' });
 		}
 
-		const message = await checker.sendSms(
+		const message = await notifications.sendSms(
 			result.admin.phone,
 			`Bidwell Trail Checker test SMS. SMS sending is working.\n\nView trail status & map: ${process.env.APP_URL}`
 		);
@@ -229,9 +231,15 @@ router.post('/refresh', async (_req, res) => {
 	res.json({ ok: true, current: status.current() });
 });
 
-export default (checkerInstance: Checker, statusInstance: CurrentStatusModule, subscribersInstance: SubscribersModule) => {
+export default (
+	checkerInstance: Checker,
+	statusInstance: CurrentStatusModule,
+	subscribersInstance: SubscribersModule,
+	notificationsInstance: NotificationsModule
+) => {
 	checker = checkerInstance;
 	status = statusInstance;
 	subscribers = subscribersInstance;
+	notifications = notificationsInstance;
 	return router;
 };

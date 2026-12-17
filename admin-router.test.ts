@@ -11,6 +11,7 @@ import type Checker from './checker.js';
 import type { CurrentStatusModule } from './current-status.js';
 import type { CurrentStatus, OverrideValue } from './shared-types.js';
 import type { Subscriber, SubscribersModule } from './subscribers.js';
+import type { NotificationsModule } from './notifications.js';
 
 let tmp: string;
 let originalCwd: string;
@@ -29,7 +30,11 @@ const sendSmsCalls: { phone: string; body: string }[] = [];
 const stubChecker = {
 	fetchStatus: async () => {
 		fetchStatusCalls.push(1);
-	},
+	}
+};
+
+// and the notifications methods its test buttons call
+const stubNotifications = {
 	sendStatusEmail: async (status: string, user: Subscriber) => {
 		sendStatusEmailCalls.push({ status, user });
 		return { messageId: 'stub-message-id' };
@@ -101,7 +106,8 @@ describe('admin-router', () => {
 			adminRouter(
 				stubChecker as unknown as Checker,
 				stubStatus as unknown as CurrentStatusModule,
-				stubSubscribers as unknown as SubscribersModule
+				stubSubscribers as unknown as SubscribersModule,
+				stubNotifications as unknown as NotificationsModule
 			)
 		);
 		server = app.listen(0);

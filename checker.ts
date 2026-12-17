@@ -1,46 +1,28 @@
-import nodemailer from 'nodemailer';
 import schedule from 'node-schedule';
-import type { Subscriber, SubscribersModule } from './subscribers.js';
 import './env.js';
-import twilio from 'twilio';
 import type { CurrentStatusModule } from './current-status.js';
-import type { TrailStatus } from './shared-types.js';
+import type { NotificationsModule } from './notifications.js';
 import { parseTrailStatus } from './status-parser.js';
-import { statusChangeEmail, welcomeEmail } from './email-templates.js';
-import { oneClickUnsubscribeUrl } from './unsubscribe.js';
 import { logError, logInfo } from './logger.js';
 
-// lets Gmail and Yahoo show their own unsubscribe button, which unsubscribes in one click (RFC 8058)
-const unsubscribeHeaders = (user: Subscriber) => ({
-	'List-Unsubscribe': `<${oneClickUnsubscribeUrl(user)}>`,
-	'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
-});
+/**
+ * Checking: read the City trail page on a schedule, parse it, and hand
+ * successful observations to the current-status module, which owns
+ * recording, publishing, and notifying. Delivery lives in the
+ * notifications module; this class only sends its own check-health
+ * emails through it.
+ */
 
 type Config = {
 	checking: boolean;
 	checkFailing: boolean;
 };
 
-export type TrailReport = {
-	type: 'status' | 'issue';
-	location: string;
-	details?: string;
-	observedStatus?: 'open' | 'closed';
-	observedAt?: string;
-	email?: string;
-};
-
 export default class Checker {
 	config: Config;
-	// one client/transporter per Checker, created on first use and reused —
-	// a fresh Twilio client per SMS was one client per user per run, and a
-	// fresh transporter per email was a new SMTP setup each time
-	private smsClient?: ReturnType<typeof twilio>;
-	private pooledTransporter?: ReturnType<typeof nodemailer.createTransport>;
-	private transporter?: ReturnType<typeof nodemailer.createTransport>;
 	constructor(
 		private status: CurrentStatusModule,
-		private subscribers: SubscribersModule,
+		private notifications: NotificationsModule,
 		runScheduler = true
 	) {
 		this.config = {
@@ -108,11 +90,10 @@ export default class Checker {
 		if (this.config.checkFailing) return;
 
 		this.config.checkFailing = true;
-		this.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: 'Trail Checker: status check failing',
-			text: `The trail status check failed and the last known status (${this.status.current().status}) is being kept.\n\nReason: ${reason}\n\nStatus page: ${process.env.TRAIL_STATUS_URL}\n\nYou'll get one more email when checks recover.`
-		});
+		void this.notifications.sendAdminEmail(
+			'Trail Checker: status check failing',
+			`The trail status check failed and the last known status (${this.status.current().status}) is being kept.\n\nReason: ${reason}\n\nStatus page: ${process.env.TRAIL_STATUS_URL}\n\nYou'll get one more email when checks recover.`
+		);
 	}
 
 	checkRecovered() {
@@ -120,162 +101,6 @@ export default class Checker {
 
 		this.config.checkFailing = false;
 		logInfo('status check recovered');
-		this.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: 'Trail Checker: status check recovered',
-			text: 'The trail status check is working again.'
-		});
-	}
-
-	async sendNotifications(trailStatus: TrailStatus) {
-		// recipients snapshot at send start; unsubscribing mid-send may
-		// still receive this one alert
-		const users = this.subscribers.list();
-
-		logInfo('sending notifications');
-
-		const smsText = `Bidwell Trail Status Update. Trail status changed to: ${trailStatus}\n\nView trail status & map: ${process.env.APP_URL}`;
-
-		try {
-			const transporter = this.getTransporter(true);
-
-			for (const user of users) {
-				logInfo(`sending notification to: ${user.email}`);
-
-				if (user.skipMail) {
-					logInfo('skipMail=true');
-				} else {
-					try {
-						const info = await this.sendStatusEmail(trailStatus, user, transporter);
-						logInfo(`Message sent: ${info.messageId}`);
-					} catch (e) {
-						logError(e);
-					}
-				}
-
-				if (user.phone) {
-					logInfo(`${user.email} has phone ${user.phone}, sending sms`);
-
-					try {
-						const message = await this.sendSms(user.phone, smsText);
-						logInfo(message.sid);
-					} catch (e) {
-						logError(e);
-					}
-				}
-
-				// rate limit
-				// await this.pause();
-			}
-		} catch (e) {
-			logError('error sending emails', e);
-		}
-	}
-
-	async sendSms(phone: string, body: string) {
-		this.smsClient ??= twilio(process.env.SMS_SID, process.env.SMS_TOKEN);
-		return this.smsClient.messages.create({
-			body,
-			from: `+1${process.env.SMS_FROM}`,
-			to: `+1${phone}`
-		});
-	}
-
-	async sendStatusEmail(trailStatus: TrailStatus, user: Subscriber, transporter = this.getTransporter(true)) {
-		return transporter.sendMail({
-			from: process.env.SMTP_FROM_EMAIL,
-			replyTo: process.env.SMTP_ADMIN_EMAIL,
-			to: user.email,
-			...statusChangeEmail(trailStatus, user),
-			headers: unsubscribeHeaders(user)
-		});
-	}
-
-	// one transporter per mode, created on first use and reused
-	getTransporter(pool = false) {
-		if (pool) {
-			this.pooledTransporter ??= this.createTransporter(true);
-			return this.pooledTransporter;
-		}
-		this.transporter ??= this.createTransporter(false);
-		return this.transporter;
-	}
-
-	// SMTP server from SMTP_HOST/SMTP_PORT (e.g. Amazon SES), or Gmail when SMTP_HOST isn't set
-	private createTransporter(pool: boolean) {
-		const auth = {
-			user: process.env.SMTP_USER,
-			pass: process.env.SMTP_PWD
-		};
-		if (!process.env.SMTP_HOST) {
-			return nodemailer.createTransport({ service: 'Gmail', pool, auth });
-		}
-
-		const port = Number(process.env.SMTP_PORT) || 587;
-		return nodemailer.createTransport({
-			host: process.env.SMTP_HOST,
-			port,
-			// 465 is TLS from the start; 587 upgrades with STARTTLS
-			secure: port === 465,
-			pool,
-			auth
-		});
-	}
-
-	sendNewUserNotification(email: string, phone: string, existingUser: Subscriber | undefined) {
-		return this.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: existingUser ? 'User updated' : 'New user registered',
-			text: `user details: email=${email}, phone=${phone}`
-		});
-	}
-
-	sendUserUnsubNotification(email: string) {
-		return this.sendMail({
-			to: process.env.SMTP_ADMIN_EMAIL,
-			subject: 'User unsubscribed',
-			text: `user: ${email}`
-		});
-	}
-
-	async sendTrailReport(report: TrailReport) {
-		const typeLabel = report.type === 'status' ? 'Trail status discrepancy' : 'Trail issue';
-		const observedStatus = report.observedStatus ? `\nReported trail status: ${report.observedStatus}` : '';
-		const observedAt = report.observedAt ? `\nObserved at: ${report.observedAt}` : '';
-		const details = report.details ? `\n\nDetails:\n${report.details}` : '';
-		const contact = report.email ? `\nContact email: ${report.email}` : '\nContact email: not provided';
-		return this.getTransporter().sendMail({
-			from: process.env.SMTP_FROM_EMAIL,
-			to: process.env.SMTP_ADMIN_EMAIL,
-			replyTo: report.email,
-			subject: `Trail Checker: ${typeLabel}`,
-			text: `${typeLabel}\n\nLocation: ${report.location}${observedStatus}${observedAt}${details}${contact}\n\nCurrent status: ${this.status.current().status}`
-		});
-	}
-
-	sendRegEmail(user: Subscriber) {
-		return this.sendMail({
-			to: user.email,
-			...welcomeEmail(this.status.current().status, user),
-			headers: unsubscribeHeaders(user)
-		});
-	}
-
-	// never rejects, so callers can fire and forget without an unhandled rejection crashing the process
-	async sendMail(mail: { to: string | undefined; subject: string; text: string; html?: string; headers?: Record<string, string> }) {
-		if (!mail.to) {
-			logError(`cannot send email "${mail.subject}": no recipient address configured`);
-			return;
-		}
-		try {
-			const info = await this.getTransporter().sendMail({ from: process.env.SMTP_FROM_EMAIL, ...mail });
-			logInfo(`Message sent: ${info.messageId} to ${mail.to} ("${mail.subject}")`);
-		} catch (e) {
-			logError(`error sending email "${mail.subject}" to ${mail.to}`, e);
-		}
-	}
-
-	async pause() {
-		await new Promise((resolve) => setTimeout(resolve, 2000));
+		void this.notifications.sendAdminEmail('Trail Checker: status check recovered', 'The trail status check is working again.');
 	}
 }

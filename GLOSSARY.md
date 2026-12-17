@@ -32,3 +32,7 @@ on a successful check, never on an override.
 **Subscriber** — someone who signed up for alerts. A status change notifies
 every subscriber exactly once, after the new Current status is already
 published, so the alert link never shows the old status.
+
+**Notification** — a message telling a subscriber or the admin something
+happened: a status change, a welcome, a signup, a trail report. One
+module delivers all of them.
