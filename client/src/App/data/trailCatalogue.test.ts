@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TRAIL_DIFFICULTY, TRAIL_INFO } from './trailInfo';
-import { formatMiles, segmentLengthMi, trailGroups, trailTitle, withLocalInfo, type TrailFeature, type Trails } from './trailGeometry';
-import type { TrailElevation } from '../components/ElevationProfile';
+import { formatMiles, segmentLengthMi, trailGroups, trailTitle, withLocalInfo, type TrailFeature, type Trails } from './trailCatalogue';
+import { prepareCatalogue, type TrailElevation } from './trailCatalogue';
 
 // read as data, not modules: Vite only treats .json as JSON, and the trail
 // data lives in a .geojson file. Vitest runs with the working directory at
@@ -143,5 +143,32 @@ describe('trail data integrity', () => {
 		for (const name of Object.keys(TRAIL_DIFFICULTY)) {
 			expect(names.has(name), `${name} has a difficulty rating but is not a named trail`).toBe(true);
 		}
+	});
+});
+
+describe('prepareCatalogue', () => {
+	const catalogue = prepareCatalogue(trails, elevations.trails);
+
+	it('merges elevations into groups with list detail lines', () => {
+		const withElevation = catalogue.groups.filter((g) => g.elevation);
+		expect(withElevation.length).toBeGreaterThan(0);
+		for (const group of withElevation) {
+			expect(group.listDetail).toContain(`↑${group.elevation!.gainFt} ft`);
+			expect(catalogue.groupByName.get(group.name)).toBe(group);
+		}
+	});
+
+	it('prepares popup details and one representative per named trail', () => {
+		const representatives = [...catalogue.featureById.values()].filter((f) => f.isRepresentative);
+		expect(representatives.map((f) => f.title).sort()).toEqual(catalogue.groups.map((g) => g.name).sort());
+		for (const prepared of representatives) {
+			expect(prepared.popupDetails).toContain('mi');
+		}
+	});
+
+	it('prepares without elevations, then gains appear on re-prepare', () => {
+		const bare = prepareCatalogue(trails, {});
+		expect(bare.groups.every((g) => !g.elevation && !g.listDetail.includes('↑'))).toBe(true);
+		expect(catalogue.groups.some((g) => g.listDetail.includes('↑'))).toBe(true);
 	});
 });

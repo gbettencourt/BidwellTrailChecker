@@ -1,7 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, GeoJSON, LayersControl, ScaleControl, useMap } from 'react-leaflet';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
 import {
 	Alert,
 	Box,
@@ -10,99 +7,27 @@ import {
 	ListItemButton,
 	ListItemText,
 	Paper,
-	Skeleton,
 	Stack,
 	Switch,
 	TextField,
 	Typography
 } from '@mui/material';
-import { TRAIL_DIFFICULTY } from '../data/trailInfo';
 import {
 	ALWAYS_OPEN_AREA,
 	TRAIL_TYPES,
-	UNNAMED_TRAIL,
-	formatMiles,
-	segmentLengthMi,
-	trailGroups,
-	trailTitle,
-	typeFor,
-	withLocalInfo,
-	type TrailFeature,
-	type TrailGroup,
+	prepareCatalogue,
+	type CatalogueGroup,
+	type TrailElevation,
 	type Trails
-} from '../data/trailGeometry';
-import ElevationProfile, { type TrailElevation } from '../components/ElevationProfile';
+} from '../data/trailCatalogue';
+import ElevationProfile from '../components/ElevationProfile';
+import { TrailLeafletMap, ALWAYS_OPEN_COLOR, type TrailLeafletMapHandle } from '../components/TrailLeafletMap';
 import { apiGet } from '../util/api';
-import { escapeHtml } from '../../../../shared/escape-html.js';
 import type { TrailStatusState } from '../components/TrailStatusBanner';
 
-const ALWAYS_OPEN_COLOR = '#1f9d55';
-
-const styleFor =
-	(highlightOpen: boolean) =>
-	(feature?: TrailFeature): L.PathOptions => {
-		const alwaysOpen = feature?.properties?.alwaysOpen;
-		const base: L.PathOptions = {
-			color: alwaysOpen ? ALWAYS_OPEN_COLOR : typeFor(feature).color,
-			weight: 4,
-			opacity: 0.9,
-			lineCap: 'round',
-			lineJoin: 'round',
-			dashArray: typeFor(feature).dashArray
-		};
-		if (!highlightOpen) return base;
-		// fade everything else so the always-open trails stand out
-		return alwaysOpen ? { ...base, weight: 6, opacity: 1 } : { ...base, opacity: 0.25 };
-	};
-
-// zoom the map to a set of trails, when they have any geometry
-const fitMapToTrails = (map: L.Map, trails: Trails, padding: [number, number]) => {
-	const bounds = L.geoJSON(trails).getBounds();
-	if (bounds.isValid()) map.fitBounds(bounds, { padding });
-};
-
-const FitToTrails: React.FC<{ trails: Trails }> = ({ trails }) => {
-	const map = useMap();
-	useEffect(() => {
-		fitMapToTrails(map, trails, [24, 24]);
-	}, [map, trails]);
-	return null;
-};
-
-// captures the Leaflet map instance so the trail list can zoom to a trail
-const CaptureMap: React.FC<{ onMap: (map: L.Map) => void }> = ({ onMap }) => {
-	const map = useMap();
-	useEffect(() => {
-		onMap(map);
-	}, [map, onMap]);
-	return null;
-};
-
-// button that snaps the map back to the full-park view (same bounds FitToTrails uses on load)
-const ResetViewControl: React.FC<{ trails: Trails }> = ({ trails }) => {
-	const map = useMap();
-	useEffect(() => {
-		const control = new L.Control({ position: 'bottomright' });
-		control.onAdd = () => {
-			const el = L.DomUtil.create('button', 'leaflet-control reset-view-control');
-			el.type = 'button';
-			el.title = 'Reset view';
-			el.setAttribute('aria-label', 'Reset view');
-			el.textContent = 'Reset view';
-			L.DomEvent.disableClickPropagation(el);
-			L.DomEvent.on(el, 'click', () => {
-				fitMapToTrails(map, trails, [24, 24]);
-			});
-			return el;
-		};
-		control.addTo(map);
-		return () => {
-			control.remove();
-		};
-	}, [map, trails]);
-	return null;
-};
-
+// the map page: fetch the trail data, prepare the catalogue, and own
+// search + selection state. Rendering the map itself is the Leaflet
+// adapter's job (TrailLeafletMap); trail facts come from the catalogue.
 const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 	const [trails, setTrails] = useState<Trails>();
 	const [elevations, setElevations] = useState<Record<string, TrailElevation>>({});
@@ -110,12 +35,11 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 	const [showAlwaysOpen, setShowAlwaysOpen] = useState(false);
 	const [query, setQuery] = useState('');
 	const [selectedName, setSelectedName] = useState<string | null>(null);
-	const mapRef = useRef<L.Map | null>(null);
-	const layersRef = useRef(new Map<string, L.Layer>());
+	const mapRef = useRef<TrailLeafletMapHandle>(null);
 
 	useEffect(() => {
 		apiGet<Trails>('/trails.geojson')
-			.then((data) => setTrails(withLocalInfo(data)))
+			.then(setTrails)
 			.catch((e) => {
 				console.error('Failed to load trails:', e);
 				setError(true);
@@ -132,64 +56,22 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 		if (status === 'Closed') setShowAlwaysOpen(true);
 	}, [status]);
 
-	const style = styleFor(showAlwaysOpen);
-
-	const groups = useMemo(() => (trails ? trailGroups(trails) : []), [trails]);
-	const representativeIds = useMemo(() => new Set(groups.map((g) => g.representativeId)), [groups]);
-	const trailDistanceByName = useMemo(() => new Map(groups.map((g) => [g.name, g.distanceMi])), [groups]);
-	const selectedGroup = useMemo(() => groups.find((g) => g.name === selectedName) ?? null, [groups, selectedName]);
-	const selectedElevation = selectedGroup ? elevations[selectedGroup.name] : undefined;
+	// prepared once per data arrival: first without elevations so the
+	// map shows immediately, again when they land
+	const catalogue = useMemo(() => (trails ? prepareCatalogue(trails, elevations) : undefined), [trails, elevations]);
+	const groups = catalogue?.groups ?? [];
+	const selectedGroup = selectedName ? (catalogue?.groupByName.get(selectedName) ?? null) : null;
 	const filteredGroups = useMemo(() => {
+		const all = catalogue?.groups ?? [];
 		const q = query.trim().toLowerCase();
-		return q ? groups.filter((g) => g.name.toLowerCase().includes(q)) : groups;
-	}, [groups, query]);
+		return q ? all.filter((g) => g.name.toLowerCase().includes(q)) : all;
+	}, [catalogue, query]);
 
 	// select a trail and show its elevation profile; list clicks also
 	// zoom to it, map taps don't (the popup already opens on tap)
-	const selectTrail = (group: TrailGroup, zoom = true) => {
+	const selectTrail = (group: CatalogueGroup, zoom = true) => {
 		setSelectedName(group.name);
-		const map = mapRef.current;
-		if (!map || !zoom) return;
-		fitMapToTrails(map, { type: 'FeatureCollection', features: group.features } as Trails, [40, 40]);
-		const layer = layersRef.current.get(group.representativeId);
-		if (layer) layer.openPopup();
-	};
-
-	const onEachTrail = (feature: TrailFeature, layer: L.Layer) => {
-		const { surface, alwaysOpen } = feature.properties;
-		const title = trailTitle(feature);
-		layersRef.current.set(String(feature.id), layer);
-		// print the trail name on the map once per trail, on its longest segment
-		if (title !== UNNAMED_TRAIL && representativeIds.has(String(feature.id))) {
-			layer.bindTooltip(title, { permanent: true, direction: 'center', className: 'trail-label', interactive: false });
-		}
-		const distanceMi =
-			title === UNNAMED_TRAIL ? segmentLengthMi(feature) : (trailDistanceByName.get(title) ?? segmentLengthMi(feature));
-		const elevation = elevations[title];
-		const details = [
-			typeFor(feature).label,
-			formatMiles(distanceMi),
-			elevation && `↑${elevation.gainFt} ft`,
-			TRAIL_DIFFICULTY[title],
-			surface && `${surface} surface`
-		]
-			.filter(Boolean)
-			.join(' · ');
-		const openNote = alwaysOpen
-			? `<br/><span style="color:${ALWAYS_OPEN_COLOR};font-weight:600">${ALWAYS_OPEN_AREA} · open during park closures</span>`
-			: '';
-		layer.bindPopup(`<strong>${escapeHtml(title)}</strong><br/>${escapeHtml(details)}${openNote}`);
-
-		const path = layer as L.Path;
-		if (showAlwaysOpen && alwaysOpen) layer.on('add', () => path.bringToFront());
-		layer.on({
-			mouseover: () => path.setStyle({ weight: 7, opacity: 1 }),
-			mouseout: () => path.setStyle(style(feature)),
-			click: () => {
-				const group = groups.find((g) => g.name === title);
-				if (group) selectTrail(group, false);
-			}
-		});
+		if (zoom) mapRef.current?.focusGroup(group);
 	};
 
 	return (
@@ -210,7 +92,7 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 				label={`Highlight ${ALWAYS_OPEN_AREA}, which stays open when the park is closed`}
 			/>
 
-			{trails && (
+			{catalogue && (
 				<Paper variant="outlined" sx={{ p: 2 }}>
 					<TextField
 						fullWidth
@@ -223,10 +105,7 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 					<List dense sx={{ maxHeight: 220, overflow: 'auto', mt: 1 }}>
 						{filteredGroups.map((group) => (
 							<ListItemButton key={group.name} selected={selectedName === group.name} onClick={() => selectTrail(group)}>
-								<ListItemText
-									primary={group.name}
-									secondary={`${group.typeLabel} · ${formatMiles(group.distanceMi)}${elevations[group.name] ? ` · ↑${elevations[group.name].gainFt} ft` : ''}${group.alwaysOpen ? ' · Stays open during park closures' : ''}`}
-								/>
+								<ListItemText primary={group.name} secondary={group.listDetail} />
 							</ListItemButton>
 						))}
 						{filteredGroups.length === 0 && (
@@ -279,48 +158,13 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 						'& .street-tiles': { filter: 'invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9)' }
 					}
 				}}>
-				{!trails && !error && (
-					<Skeleton variant="rectangular" sx={{ position: 'absolute', inset: 0, height: '100%', zIndex: 1000 }} />
-				)}
-				<MapContainer center={[39.79, -121.75]} zoom={13} scrollWheelZoom>
-					<CaptureMap
-						onMap={(map) => {
-							mapRef.current = map;
-						}}
-					/>
-					<ScaleControl position="bottomleft" />
-					<LayersControl position="topright">
-						<LayersControl.BaseLayer checked name="Map">
-							<TileLayer
-								className="street-tiles"
-								attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-								url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-								maxZoom={19}
-							/>
-						</LayersControl.BaseLayer>
-						<LayersControl.BaseLayer name="Satellite">
-							<TileLayer
-								attribution="Imagery &copy; Esri, Maxar, Earthstar Geographics &amp; the GIS User Community; trails &copy; OpenStreetMap contributors"
-								url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-								maxZoom={19}
-								maxNativeZoom={18}
-							/>
-						</LayersControl.BaseLayer>
-					</LayersControl>
-					{trails && (
-						<>
-							{/* remount on toggle, and once elevations arrive, so popups, hover handlers and draw order pick up the new style */}
-							<GeoJSON
-								key={`${showAlwaysOpen}-${Object.keys(elevations).length > 0}`}
-								data={trails}
-								style={style}
-								onEachFeature={onEachTrail}
-							/>
-							<FitToTrails trails={trails} />
-							<ResetViewControl trails={trails} />
-						</>
-					)}
-				</MapContainer>
+				<TrailLeafletMap
+					ref={mapRef}
+					catalogue={catalogue}
+					highlightOpen={showAlwaysOpen}
+					loading={!trails && !error}
+					onSelectTrail={(group) => selectTrail(group, false)}
+				/>
 			</Paper>
 
 			{selectedGroup && (
@@ -328,7 +172,7 @@ const TrailMap: React.FC<{ status?: TrailStatusState }> = ({ status }) => {
 					name={selectedGroup.name}
 					distanceMi={selectedGroup.distanceMi}
 					difficulty={selectedGroup.difficulty}
-					elevation={selectedElevation}
+					elevation={selectedGroup.elevation}
 					onClose={() => setSelectedName(null)}
 				/>
 			)}

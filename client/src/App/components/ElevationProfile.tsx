@@ -2,18 +2,7 @@ import React from 'react';
 import { Box, IconButton, Paper, Stack, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import type { TrailDifficulty } from '../data/trailInfo';
-import { formatMiles } from '../data/trailGeometry';
-
-export type ElevationPoint = { d: number; e: number };
-
-export type TrailElevation = {
-	distanceMi: number;
-	gainFt: number;
-	lossFt: number;
-	minFt: number;
-	maxFt: number;
-	points: ElevationPoint[];
-};
+import { formatMiles, type TrailElevation } from '../data/trailCatalogue';
 
 // green for Easy, blue for Moderate, black for Difficult — by the hardest
 // end of the rating, so "Moderate to Difficult" reads as black

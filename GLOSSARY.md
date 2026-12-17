@@ -41,3 +41,8 @@ module delivers all of them.
 closed trails reopen ("Tomorrow", "Next week"), never an exact date:
 the model errs on staying closed rather than giving false hope, and
 the City decides. Dates are Chico calendar dates.
+
+**Trail catalogue** — every trail fact the map shows, prepared once
+from the trail data and elevations: groups, distances, difficulty,
+elevation, and the label/popup/list text. The map renders the
+catalogue; it does not compute trail facts.

@@ -2,8 +2,10 @@ import type { Feature, FeatureCollection, Geometry, LineString } from 'geojson';
 import { TRAIL_INFO, TRAIL_DIFFICULTY, type TrailDifficulty } from './trailInfo';
 import { haversineMi } from '../../../../shared/haversine.js';
 
-// Pure trail-data logic, kept free of Leaflet and React so it can be tested
-// without a map. TrailMap.tsx renders these results; it does not compute them.
+// The trail catalogue: every trail fact the map page shows, prepared
+// once from the GeoJSON + precomputed elevations. Pure logic, kept free
+// of Leaflet and React so it can be tested without a map; the page and
+// the Leaflet adapter render these results, they do not compute them.
 
 export type TrailProps = {
 	name?: string;
@@ -97,3 +99,88 @@ export const trailGroups = (trails: Trails): TrailGroup[] => {
 		})
 		.sort((a, b) => a.name.localeCompare(b.name));
 };
+
+export type ElevationPoint = { d: number; e: number };
+
+export type TrailElevation = {
+	distanceMi: number;
+	gainFt: number;
+	lossFt: number;
+	minFt: number;
+	maxFt: number;
+	points: ElevationPoint[];
+};
+
+/** a trail group with its elevation and list-row detail line prepared */
+export type CatalogueGroup = TrailGroup & {
+	elevation?: TrailElevation;
+	listDetail: string;
+};
+
+/** one map segment with everything its label and popup need */
+export type PreparedFeature = {
+	feature: TrailFeature;
+	title: string;
+	/** the segment that carries the trail's printed name label */
+	isRepresentative: boolean;
+	alwaysOpen: boolean;
+	popupDetails: string;
+};
+
+export type TrailCatalogue = {
+	/** trails with local names/flags applied, for the GeoJSON layer */
+	trails: Trails;
+	groups: CatalogueGroup[];
+	groupByName: Map<string, CatalogueGroup>;
+	featureById: Map<string, PreparedFeature>;
+};
+
+/**
+ * Prepare the catalogue from raw GeoJSON and the precomputed elevations
+ * (empty until that file arrives — re-preparing then is what refreshes
+ * popups and list rows with elevation gains).
+ */
+export function prepareCatalogue(data: Trails, elevations: Record<string, TrailElevation>): TrailCatalogue {
+	const trails = withLocalInfo(data);
+	const groups: CatalogueGroup[] = trailGroups(trails).map((group) => {
+		const elevation = elevations[group.name];
+		return {
+			...group,
+			elevation,
+			listDetail: [
+				group.typeLabel,
+				formatMiles(group.distanceMi),
+				elevation && `↑${elevation.gainFt} ft`,
+				group.alwaysOpen && 'Stays open during park closures'
+			]
+				.filter(Boolean)
+				.join(' · ')
+		};
+	});
+	const groupByName = new Map(groups.map((group) => [group.name, group]));
+
+	const featureById = new Map<string, PreparedFeature>();
+	for (const feature of trails.features) {
+		const title = trailTitle(feature);
+		const group = groupByName.get(title);
+		const distanceMi = group ? group.distanceMi : segmentLengthMi(feature);
+		const elevation = elevations[title];
+		featureById.set(String(feature.id), {
+			feature,
+			title,
+			isRepresentative: group?.representativeId === String(feature.id),
+			alwaysOpen: Boolean(feature.properties.alwaysOpen),
+			popupDetails: [
+				typeFor(feature).label,
+				formatMiles(distanceMi),
+				elevation && `↑${elevation.gainFt} ft`,
+				group?.difficulty,
+				feature.properties.surface && `${feature.properties.surface} surface`
+			]
+				.filter(Boolean)
+				.join(' · ')
+		});
+	}
+
+	return { trails, groups, groupByName, featureById };
+}

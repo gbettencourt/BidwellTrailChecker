@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import ElevationProfile, { type TrailElevation } from './ElevationProfile';
+import ElevationProfile from './ElevationProfile';
+import type { TrailElevation } from '../data/trailCatalogue';
 
 const elevation: TrailElevation = {
 	distanceMi: 2.06,
