@@ -1,4 +1,4 @@
-import type { User } from './db.js';
+import type { Subscriber } from './subscribers.js';
 import type { TrailStatus } from './shared-types.js';
 import { unsubscribePageUrl } from './unsubscribe.js';
 import { escapeHtml } from './shared/escape-html.js';
@@ -16,7 +16,7 @@ const LAG_NOTE =
  * Shared layout: plain table markup with inline styles, which is what email clients render reliably.
  * Kept mostly text with no images or scripts so it doesn't look like bulk marketing mail to spam filters.
  */
-function layout({ status, heading, paragraphs, user }: { status: string; heading: string; paragraphs: string[]; user: User }) {
+function layout({ status, heading, paragraphs, user }: { status: string; heading: string; paragraphs: string[]; user: Subscriber }) {
 	const color = COLORS[status as keyof typeof COLORS] ?? COLORS.Unknown;
 	const appUrl = process.env.APP_URL;
 	const footer = `<tr><td style="padding:16px 24px;border-top:1px solid #e1e6e0;font-size:12px;line-height:1.5;color:#7a857f;">
@@ -51,7 +51,7 @@ function layout({ status, heading, paragraphs, user }: { status: string; heading
 </html>`;
 }
 
-const textFooter = (user: User) =>
+const textFooter = (user: Subscriber) =>
 	`${LAG_NOTE}
 
 View trail status & map: ${process.env.APP_URL}
@@ -59,7 +59,7 @@ View trail status & map: ${process.env.APP_URL}
 You're getting this because ${user.email} signed up for Bidwell Trail Checker alerts.
 Unsubscribe: ${unsubscribePageUrl(user)}`;
 
-export function statusChangeEmail(status: TrailStatus, user: User): Email {
+export function statusChangeEmail(status: TrailStatus, user: Subscriber): Email {
 	const closed = status === 'Closed';
 	const heading = closed ? 'The Upper Park trails just closed' : 'The Upper Park trails are open again';
 	const detail = closed
@@ -76,7 +76,7 @@ export function statusChangeEmail(status: TrailStatus, user: User): Email {
 	};
 }
 
-export function welcomeEmail(status: TrailStatus | 'Unknown', user: User): Email {
+export function welcomeEmail(status: TrailStatus | 'Unknown', user: Subscriber): Email {
 	const known = status === 'Open' || status === 'Closed';
 	const heading = "You're signed up for trail alerts";
 	const detail = known

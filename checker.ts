@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import schedule from 'node-schedule';
-import DbUtil, { User } from './db.js';
+import type { Subscriber, SubscribersModule } from './subscribers.js';
 import './env.js';
 import twilio from 'twilio';
 import type { CurrentStatusModule } from './current-status.js';
@@ -11,7 +11,7 @@ import { oneClickUnsubscribeUrl } from './unsubscribe.js';
 import { logError, logInfo } from './logger.js';
 
 // lets Gmail and Yahoo show their own unsubscribe button, which unsubscribes in one click (RFC 8058)
-const unsubscribeHeaders = (user: User) => ({
+const unsubscribeHeaders = (user: Subscriber) => ({
 	'List-Unsubscribe': `<${oneClickUnsubscribeUrl(user)}>`,
 	'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
 });
@@ -40,6 +40,7 @@ export default class Checker {
 	private transporter?: ReturnType<typeof nodemailer.createTransport>;
 	constructor(
 		private status: CurrentStatusModule,
+		private subscribers: SubscribersModule,
 		runScheduler = true
 	) {
 		this.config = {
@@ -127,8 +128,9 @@ export default class Checker {
 	}
 
 	async sendNotifications(trailStatus: TrailStatus) {
-		const dbUtil = new DbUtil();
-		const users = await dbUtil.fetchUsers();
+		// recipients snapshot at send start; unsubscribing mid-send may
+		// still receive this one alert
+		const users = this.subscribers.list();
 
 		logInfo('sending notifications');
 
@@ -179,7 +181,7 @@ export default class Checker {
 		});
 	}
 
-	async sendStatusEmail(trailStatus: TrailStatus, user: User, transporter = this.getTransporter(true)) {
+	async sendStatusEmail(trailStatus: TrailStatus, user: Subscriber, transporter = this.getTransporter(true)) {
 		return transporter.sendMail({
 			from: process.env.SMTP_FROM_EMAIL,
 			replyTo: process.env.SMTP_ADMIN_EMAIL,
@@ -220,7 +222,7 @@ export default class Checker {
 		});
 	}
 
-	sendNewUserNotification(email: string, phone: string, existingUser: User | undefined) {
+	sendNewUserNotification(email: string, phone: string, existingUser: Subscriber | undefined) {
 		return this.sendMail({
 			to: process.env.SMTP_ADMIN_EMAIL,
 			subject: existingUser ? 'User updated' : 'New user registered',
@@ -251,7 +253,7 @@ export default class Checker {
 		});
 	}
 
-	sendRegEmail(user: User) {
+	sendRegEmail(user: Subscriber) {
 		return this.sendMail({
 			to: user.email,
 			...welcomeEmail(this.status.current().status, user),
