@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type Checker from './checker.js';
+import { CurrentStatusModule } from './current-status.js';
+import type { StatusEvent } from './shared-types.js';
 import type { User } from './db.js';
 
 // trimmed-down copy of the status table on the city's Trail, Gate, & Facility Status page
@@ -42,11 +44,26 @@ const fakeTransporter = {
 	}
 };
 
-function stubbedChecker() {
-	const checker = new CheckerClass(false);
+let statusModule: CurrentStatusModule;
+
+// a checker wired to a real current-status module over the temp files,
+// seeded with the given history / override, notifying through the checker
+// exactly as index.ts wires it
+async function stubbedChecker(seed: { history?: StatusEvent[]; override?: string } = {}) {
+	if (seed.history) fs.writeFileSync(path.join(tmp, 'history.json'), JSON.stringify({ events: seed.history }));
+	if (seed.override) fs.writeFileSync(path.join(tmp, 'trailOverride.json'), JSON.stringify({ override: seed.override }));
+	statusModule = new CurrentStatusModule({
+		historyFile: path.join(tmp, 'history.json'),
+		overrideFile: path.join(tmp, 'trailOverride.json'),
+		notify: (status) => checker.sendNotifications(status)
+	});
+	const checker = new CheckerClass(statusModule, false);
 	(checker as unknown as { getTransporter: () => unknown }).getTransporter = () => fakeTransporter;
+	await statusModule.init();
 	return checker;
 }
+
+const seedEvent = (status: 'Open' | 'Closed'): StatusEvent => ({ status, at: '2026-11-01T12:00:00Z', source: 'auto' });
 
 function readHistory() {
 	return JSON.parse(fs.readFileSync(path.join(tmp, 'history.json'), 'utf-8'));
@@ -86,7 +103,6 @@ describe('checker', () => {
 				]
 			})
 		);
-		// import after chdir so override-util's data file path lands in the temp dir
 		({ default: CheckerClass } = await import('./checker.js'));
 	});
 	afterAll(() => {
@@ -101,15 +117,13 @@ describe('checker', () => {
 		sent.length = 0;
 		fetchCalls.length = 0;
 		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('OPEN', 'OPEN') });
-		// reset history by writing empty state, not by deleting the file:
-		// lowdb keeps its in-memory data when the file is missing
 		fs.writeFileSync(path.join(tmp, 'history.json'), JSON.stringify({ events: [] }));
 		fs.rmSync(path.join(tmp, 'trailOverride.json'), { force: true });
 	});
 	test('first check records the status but notifies nobody', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		await checker.fetchStatus();
-		expect(checker.config.lastStatus).toBe('Open');
+		expect(statusModule.current().status).toBe('Open');
 		expect(sent).toEqual([]);
 		expect(fetchCalls.length).toBe(1);
 		expect(fetchCalls[0]).toBe('https://city.example/status');
@@ -119,39 +133,36 @@ describe('checker', () => {
 		expect(history.events[0].source).toBe('auto');
 	});
 	test('status flip emails subscribers, skipping skipMail users', async () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Open';
+		const checker = await stubbedChecker({ history: [seedEvent('Open')] });
 		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('CLOSED', 'CLOSED') });
 		await checker.fetchStatus();
-		expect(checker.config.lastStatus).toBe('Closed');
+		expect(statusModule.current().status).toBe('Closed');
 		expect(sent.length).toBe(1);
 		expect(sent[0].to).toBe('a@example.com');
 		expect(sent[0].subject).toBe('Bidwell trails are now CLOSED');
 		expect(sent[0].headers!['List-Unsubscribe']!).toMatch(/u=1&t=/);
 		expect(sent[0].headers!['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
-		expect(readHistory().events.length).toBe(1);
-		expect(readHistory().events[0].status).toBe('Closed');
+		expect(readHistory().events.length).toBe(2);
+		expect(readHistory().events[1].status).toBe('Closed');
 	});
 	test('site shows the new status while notifications are still sending', async () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Open';
+		const checker = await stubbedChecker({ history: [seedEvent('Open')] });
 		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('CLOSED', 'CLOSED') });
 		let statusDuringSend: string | undefined;
 		checker.sendNotifications = async () => {
-			statusDuringSend = checker.currentStatus().trailStatus;
+			statusDuringSend = statusModule.current().status;
 		};
 		await checker.fetchStatus();
 		expect(statusDuringSend).toBe('Closed');
 	});
 	test('no change sends nothing', async () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Closed';
+		const checker = await stubbedChecker({ history: [seedEvent('Closed')] });
 		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('CLOSED', 'CLOSED') });
 		await checker.fetchStatus();
 		expect(sent).toEqual([]);
 	});
 	test('failed check emails the admin once, then once more on recovery', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		fetchBehavior = async () => {
 			throw new Error('network down');
 		};
@@ -170,7 +181,7 @@ describe('checker', () => {
 		expect(sent[1].subject).toBe('Trail Checker: status check recovered');
 	});
 	test('HTTP error from the status page is a check failure', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		fetchBehavior = async () => ({ ok: false, status: 503, text: async () => '' });
 		await checker.fetchStatus();
 		expect(sent.length).toBe(1);
@@ -178,24 +189,22 @@ describe('checker', () => {
 		expect(sent[0].text!).toMatch(/HTTP 503/);
 	});
 	test('unparseable page is a check failure, keeping the last known status', async () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Open';
+		const checker = await stubbedChecker({ history: [seedEvent('Open')] });
 		fetchBehavior = async () => ({ ok: true, status: 200, text: async () => page('OPEN TO PEDESTRIANS ONLY', 'OPEN') });
 		await checker.fetchStatus();
 		expect(sent.length).toBe(1);
 		expect(sent[0].text!).toMatch(/PEDESTRIANS/);
-		expect(checker.config.lastStatus).toBe('Open');
+		expect(statusModule.current().status).toBe('Open');
 	});
-	test('override active skips the check entirely', async () => {
-		fs.writeFileSync(path.join(tmp, 'trailOverride.json'), JSON.stringify({ override: 'closed' }));
-		const checker = stubbedChecker();
+	test('override active skips the check entirely, and the forced status is current', async () => {
+		const checker = await stubbedChecker({ override: 'closed' });
 		await checker.fetchStatus();
 		expect(fetchCalls.length).toBe(0);
 		expect(sent).toEqual([]);
-		expect(checker.config.lastStatus).toBe('NULL');
+		expect(statusModule.current().status).toBe('Closed');
 	});
 	test('sendStatusEmail uses the given transporter and adds one-click unsubscribe headers', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		const user: User = { id: 1, email: 'a@example.com', phone: '' };
 		const info = await checker.sendStatusEmail('Closed', user, fakeTransporter as unknown as Parameters<Checker['sendStatusEmail']>[2]);
 		expect(info.messageId).toBe('fake-1');
@@ -204,39 +213,33 @@ describe('checker', () => {
 		expect(sent[0].subject).toBe('Bidwell trails are now CLOSED');
 		expect(sent[0].headers!['List-Unsubscribe']!).toMatch(/u=1&t=/);
 	});
-	test('getTransporter uses Gmail without SMTP_HOST and SMTP with a host', () => {
+	test('getTransporter uses Gmail without SMTP_HOST and SMTP with a host', async () => {
+		await stubbedChecker();
 		// getTransporter reuses one transporter per Checker, so each case
 		// needs a fresh instance to see the new env
 		delete process.env.SMTP_HOST;
-		const gmail = new CheckerClass(false).getTransporter() as unknown as {
+		const gmail = new CheckerClass(statusModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(gmail.options.service).toBe('Gmail');
 		process.env.SMTP_HOST = 'smtp.example';
 		process.env.SMTP_PORT = '465';
-		const smtps = new CheckerClass(false).getTransporter() as unknown as {
+		const smtps = new CheckerClass(statusModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(smtps.options.host).toBe('smtp.example');
 		expect(smtps.options.port).toBe(465);
 		expect(smtps.options.secure).toBe(true);
 		process.env.SMTP_PORT = '587';
-		const smtp = new CheckerClass(false).getTransporter() as unknown as {
+		const smtp = new CheckerClass(statusModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(smtp.options.secure).toBe(false);
 		delete process.env.SMTP_HOST;
 		delete process.env.SMTP_PORT;
 	});
-	test('currentStatus reports the last known status', () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Closed';
-		expect(checker.currentStatus().trailStatus).toBe('Closed');
-		expect(checker.currentStatus().lastCheck instanceof Date).toBeTruthy();
-	});
 	test('sendTrailReport emails the admin with the report details', async () => {
-		const checker = stubbedChecker();
-		checker.config.lastStatus = 'Open';
+		const checker = await stubbedChecker({ history: [seedEvent('Open')] });
 		await checker.sendTrailReport({
 			type: 'status',
 			location: 'North Rim',
@@ -251,10 +254,10 @@ describe('checker', () => {
 		expect(sent[0].text!).toMatch(/North Rim/);
 		expect(sent[0].text!).toMatch(/Gate shut/);
 		expect(sent[0].text!).toMatch(/rider@example.com/);
-		expect(sent[0].text!).toMatch(/Current checker status: Open/);
+		expect(sent[0].text!).toMatch(/Current status: Open/);
 	});
 	test('sendRegEmail sends the welcome email to the new user', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		const user: User = { id: 3, email: 'new@example.com', phone: '' };
 		await checker.sendRegEmail(user);
 		expect(sent.length).toBe(1);
@@ -263,7 +266,7 @@ describe('checker', () => {
 		expect(sent[0].headers!['List-Unsubscribe']).toBeTruthy();
 	});
 	test('sendMail never rejects when sending fails', async () => {
-		const checker = stubbedChecker();
+		const checker = await stubbedChecker();
 		(checker as unknown as { getTransporter: () => unknown }).getTransporter = () => ({
 			sendMail: async () => {
 				throw new Error('SMTP down');
@@ -272,12 +275,10 @@ describe('checker', () => {
 		await checker.sendMail({ to: 'a@example.com', subject: 'hi', text: 'hello' });
 		// no throw = pass
 	});
-	test('manualOverride sets the status, records it, and notifies', async () => {
-		const checker = stubbedChecker();
-		checker.manualOverride('closed');
-		// manualOverride fires recordStatus and sendNotifications without awaiting
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(checker.config.lastStatus).toBe('Closed');
+	test('asserting an override sets the status, records it, and notifies', async () => {
+		await stubbedChecker({ history: [seedEvent('Open')] });
+		await statusModule.assertOverride('closed');
+		expect(statusModule.current().status).toBe('Closed');
 		expect(sent.length).toBe(1);
 		expect(sent[0].to).toBe('a@example.com');
 		const history = readHistory();

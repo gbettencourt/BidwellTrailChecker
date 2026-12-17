@@ -19,6 +19,17 @@ export type StatusHistory = {
 
 export type OverrideValue = 'open' | 'closed' | 'auto';
 
+/** What the site asserts right now, since when, and where it came from. */
+export type CurrentStatus = {
+	status: TrailStatus | 'Unknown';
+	/** when the current status began (ISO timestamp), null while Unknown */
+	since: string | null;
+	source: StatusEvent['source'] | null;
+	override: OverrideValue;
+	/** last successful check of the City page (ISO timestamp), null if none yet this run */
+	lastCheck: string | null;
+};
+
 export type LogLevel = 'info' | 'warn' | 'error';
 
 export type LogEntry = {

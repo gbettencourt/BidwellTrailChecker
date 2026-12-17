@@ -1,7 +1,6 @@
-import { statusHistory } from './history.js';
 import { getDailyWeather, localToday, shiftDate, type DayWeather } from './weather.js';
 import { logWarn } from './logger.js';
-import type { ReopeningEstimate, ReopeningUnavailable } from './shared-types.js';
+import type { CurrentStatus, ReopeningEstimate, ReopeningUnavailable } from './shared-types.js';
 
 /**
  * Drying model, v1. A running "wetness" score in inches of rain:
@@ -145,12 +144,13 @@ export function estimateReopening(days: DayWeather[], closedSince: string, today
 }
 
 /** Full estimate for the current closure, or unavailable when the trails are open / data is missing. */
-export async function getReopeningEstimate(fetchImpl: typeof fetch = fetch): Promise<ReopeningEstimate | ReopeningUnavailable> {
-	const history = await statusHistory();
-	const current = history.current;
-	if (!current || current.status !== 'Closed') return { available: false };
+export async function getReopeningEstimate(
+	current: CurrentStatus,
+	fetchImpl: typeof fetch = fetch
+): Promise<ReopeningEstimate | ReopeningUnavailable> {
+	if (current.status !== 'Closed' || !current.since) return { available: false };
 
-	const closedSince = current.at;
+	const closedSince = current.since;
 	if (isNaN(Date.parse(closedSince))) return { available: false };
 
 	try {

@@ -3,8 +3,7 @@ import schedule from 'node-schedule';
 import DbUtil, { User } from './db.js';
 import './env.js';
 import twilio from 'twilio';
-import { readOverride } from './override-util.js';
-import { recordStatus } from './history.js';
+import type { CurrentStatusModule } from './current-status.js';
 import type { TrailStatus } from './shared-types.js';
 import { parseTrailStatus } from './status-parser.js';
 import { statusChangeEmail, welcomeEmail } from './email-templates.js';
@@ -18,8 +17,6 @@ const unsubscribeHeaders = (user: User) => ({
 });
 
 type Config = {
-	lastCheck: Date;
-	lastStatus: string;
 	checking: boolean;
 	checkFailing: boolean;
 };
@@ -41,25 +38,28 @@ export default class Checker {
 	private smsClient?: ReturnType<typeof twilio>;
 	private pooledTransporter?: ReturnType<typeof nodemailer.createTransport>;
 	private transporter?: ReturnType<typeof nodemailer.createTransport>;
-	constructor(runScheduler = true) {
+	constructor(
+		private status: CurrentStatusModule,
+		runScheduler = true
+	) {
 		this.config = {
-			lastCheck: new Date(),
-			lastStatus: 'NULL',
 			checking: false,
 			checkFailing: false
 		};
-		if (runScheduler) {
-			//check every 15 minutes
-			schedule.scheduleJob('*/15 * * * *', () => {
-				this.fetchStatus();
-			});
-		}
+		if (runScheduler) this.startScheduler();
+	}
+
+	startScheduler() {
+		//check every 15 minutes
+		schedule.scheduleJob('*/15 * * * *', () => {
+			this.fetchStatus();
+		});
 	}
 
 	public async fetchStatus() {
 		logInfo('fetching status HTML page');
 
-		if (this.config.checking || readOverride() !== 'auto') {
+		if (this.config.checking || this.status.current().override !== 'auto') {
 			logInfo('checking in process or override active, skipping');
 			return;
 		}
@@ -90,18 +90,10 @@ export default class Checker {
 			const trailStatus = result.status;
 			logInfo(`processing complete, trail status: ${trailStatus}`);
 			this.checkRecovered();
-
-			await recordStatus(trailStatus, 'auto').catch((e) => logError('error recording status history', e));
-
-			// publish the new status before notifying, so anyone clicking
-			// through from an alert sees the status the alert describes
-			const previousStatus = this.config.lastStatus;
-			this.config.lastStatus = trailStatus;
-			this.config.lastCheck = new Date();
-
-			if (trailStatus != previousStatus && previousStatus != 'NULL') {
-				await this.sendNotifications(trailStatus);
-			}
+			// recording, publishing, and notifying (in that order) belong
+			// to the current-status module; observe() also discards this
+			// result if an override was set while the fetch was in flight
+			await this.status.observe(trailStatus);
 		} catch (e) {
 			this.reportCheckFailure(`error checking status: ${e}`);
 		} finally {
@@ -118,7 +110,7 @@ export default class Checker {
 		this.sendMail({
 			to: process.env.SMTP_ADMIN_EMAIL,
 			subject: 'Trail Checker: status check failing',
-			text: `The trail status check failed and the last known status (${this.config.lastStatus}) is being kept.\n\nReason: ${reason}\n\nStatus page: ${process.env.TRAIL_STATUS_URL}\n\nYou'll get one more email when checks recover.`
+			text: `The trail status check failed and the last known status (${this.status.current().status}) is being kept.\n\nReason: ${reason}\n\nStatus page: ${process.env.TRAIL_STATUS_URL}\n\nYou'll get one more email when checks recover.`
 		});
 	}
 
@@ -134,14 +126,7 @@ export default class Checker {
 		});
 	}
 
-	public manualOverride(value: 'open' | 'closed') {
-		this.config.lastStatus = value === 'open' ? 'Open' : 'Closed';
-		this.config.lastCheck = new Date();
-		recordStatus(this.config.lastStatus as TrailStatus, 'manual').catch((e) => logError('error recording status history', e));
-		this.sendNotifications(this.config.lastStatus);
-	}
-
-	async sendNotifications(trailStatus: string) {
+	async sendNotifications(trailStatus: TrailStatus) {
 		const dbUtil = new DbUtil();
 		const users = await dbUtil.fetchUsers();
 
@@ -194,7 +179,7 @@ export default class Checker {
 		});
 	}
 
-	async sendStatusEmail(trailStatus: string, user: User, transporter = this.getTransporter(true)) {
+	async sendStatusEmail(trailStatus: TrailStatus, user: User, transporter = this.getTransporter(true)) {
 		return transporter.sendMail({
 			from: process.env.SMTP_FROM_EMAIL,
 			replyTo: process.env.SMTP_ADMIN_EMAIL,
@@ -202,13 +187,6 @@ export default class Checker {
 			...statusChangeEmail(trailStatus, user),
 			headers: unsubscribeHeaders(user)
 		});
-	}
-
-	currentStatus() {
-		return {
-			trailStatus: this.config.lastStatus,
-			lastCheck: this.config.lastCheck
-		};
 	}
 
 	// one transporter per mode, created on first use and reused
@@ -269,14 +247,14 @@ export default class Checker {
 			to: process.env.SMTP_ADMIN_EMAIL,
 			replyTo: report.email,
 			subject: `Trail Checker: ${typeLabel}`,
-			text: `${typeLabel}\n\nLocation: ${report.location}${observedStatus}${observedAt}${details}${contact}\n\nCurrent checker status: ${this.config.lastStatus}`
+			text: `${typeLabel}\n\nLocation: ${report.location}${observedStatus}${observedAt}${details}${contact}\n\nCurrent status: ${this.status.current().status}`
 		});
 	}
 
 	sendRegEmail(user: User) {
 		return this.sendMail({
 			to: user.email,
-			...welcomeEmail(this.config.lastStatus, user),
+			...welcomeEmail(this.status.current().status, user),
 			headers: unsubscribeHeaders(user)
 		});
 	}

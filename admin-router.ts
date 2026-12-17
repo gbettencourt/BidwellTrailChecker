@@ -1,6 +1,6 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { readOverride, writeOverride } from './override-util.js';
+import type { CurrentStatusModule } from './current-status.js';
 import type { OverrideValue } from './shared-types.js';
 import Checker from './checker.js';
 import DbUtil, { User } from './db.js';
@@ -8,6 +8,7 @@ import { getLatestLogId, getLogEntries, logError, logInfo } from './logger.js';
 
 const router = express.Router();
 let checker: Checker;
+let status: CurrentStatusModule;
 
 /**
  * ===== CONFIG =====
@@ -112,10 +113,11 @@ router.use(adminAuthMiddleware);
  */
 router.get('/status', async (_req, res) => {
 	logInfo('Admin status requested');
-	const override = readOverride();
+	const current = status.current();
 
 	res.json({
-		override
+		override: current.override,
+		current
 	});
 });
 
@@ -194,7 +196,7 @@ router.post('/test-sms', async (_req, res) => {
 /**
  * ===== SET OVERRIDE =====
  */
-router.post('/override', (req, res) => {
+router.post('/override', async (req, res) => {
 	const { value } = req.body as { value: OverrideValue };
 	logInfo(`Admin override set to ${JSON.stringify(req.body)}`);
 
@@ -202,25 +204,33 @@ router.post('/override', (req, res) => {
 		return res.status(400).json({ error: 'Invalid value' });
 	}
 
-	writeOverride(value);
-
-	if (value !== 'auto') {
-		// If override is set to open or closed, immediately update status and notify users
-		checker.manualOverride(value);
+	if (value === 'auto') {
+		await status.clearOverride();
+		// check the City page right away instead of leaving the forced
+		// status up until the next scheduled check
+		await checker.fetchStatus();
+	} else {
+		// asserting open/closed records, publishes, and notifies subscribers
+		await status.assertOverride(value);
 	}
 
-	res.json({ ok: true });
+	res.json({ ok: true, current: status.current() });
 });
 
 /**
  * ===== OPTIONAL: REFRESH =====
  */
 router.post('/refresh', async (_req, res) => {
+	const { override } = status.current();
+	if (override !== 'auto') {
+		return res.status(409).json({ ok: false, error: `Override is set to ${override}; refresh does nothing until it is back on Auto` });
+	}
 	await checker.fetchStatus();
-	res.json({ ok: true });
+	res.json({ ok: true, current: status.current() });
 });
 
-export default (checkerInstance: Checker) => {
+export default (checkerInstance: Checker, statusInstance: CurrentStatusModule) => {
 	checker = checkerInstance;
+	status = statusInstance;
 	return router;
 };

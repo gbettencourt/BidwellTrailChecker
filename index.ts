@@ -14,7 +14,8 @@ import DbUtil, { User } from './db.js';
 import { fileURLToPath } from 'url';
 import adminRouter from './admin-router.js';
 import { logError, logInfo, logWarn } from './logger.js';
-import { statusHistory } from './history.js';
+import { CurrentStatusModule } from './current-status.js';
+import type { TrailStatus } from './shared-types.js';
 import { getReopeningEstimate } from './reopening.js';
 import { renderPage } from './seo.js';
 import { renderApp, renderPageContent, renderPageMetadata } from './ssr-renderer.js';
@@ -23,8 +24,25 @@ import { verifyUnsubscribeToken } from './unsubscribe.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const seoSiteUrl = process.env.APP_URL || 'https://www.chicomtb.com';
 
-//init trail checker
-const checker = new Checker();
+// Current status has one owner (current-status.ts); fetching, delivery,
+// and check-health stay in Checker. The closures break the construction
+// circle: the module notifies through the checker, and the checker
+// observes checked statuses into the module.
+const status = new CurrentStatusModule({
+	notify: (trailStatus) => checker.sendNotifications(trailStatus),
+	onHistoryError: (error) => {
+		void checker.sendMail({
+			to: process.env.SMTP_ADMIN_EMAIL,
+			subject: 'Trail Checker: status history unreadable',
+			text: `history.json could not be read at startup, so the site is running without recorded history and history writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
+		});
+	}
+});
+const checker = new Checker(status, false);
+// load history + override before serving or checking, so the first page
+// view and the first check both start from the real current status
+await status.init();
+checker.startScheduler();
 checker.fetchStatus();
 
 //init db client
@@ -64,12 +82,12 @@ async function getShellHtml(): Promise<string> {
 // the server-seeded data for the two full-SSR routes; only the homepage
 // also names the address alerts come from
 async function buildInitialData(includeEmail: boolean) {
-	const status = checker.currentStatus();
-	const history = await statusHistory();
+	const current = status.current();
 	return {
-		trailStatus: status.trailStatus,
-		lastCheck: status.lastCheck.toISOString(),
-		statusSince: history.current,
+		trailStatus: current.status,
+		lastCheck: current.lastCheck ?? '',
+		statusSince:
+			current.since && current.source ? { status: current.status as TrailStatus, at: current.since, source: current.source } : null,
 		captchaCode: randomInt(1000, 9999),
 		renderedAt: Date.now(),
 		siteUrl: seoSiteUrl,
@@ -112,15 +130,22 @@ for (const path of shellRoutes) {
 app.use(express.static(join(__dirname, '/client/build')));
 
 app.get('/api/trailstatus', (req, res) => {
-	res.json(checker.currentStatus());
+	const current = status.current();
+	res.json({
+		trailStatus: current.status,
+		lastCheck: current.lastCheck,
+		since: current.since,
+		source: current.source,
+		override: current.override
+	});
 });
 
 app.get('/api/statushistory', async (req, res) => {
-	res.json(await statusHistory());
+	res.json(status.history());
 });
 
 app.get('/api/reopening', async (_req, res) => {
-	res.json(await getReopeningEstimate());
+	res.json(await getReopeningEstimate(status.current()));
 });
 
 app.post(
@@ -252,7 +277,7 @@ app.post('/api/unsubscribe/oneclick', express.urlencoded({ extended: false }), a
 	res.sendStatus(ok ? 200 : 400);
 });
 
-app.use('/api/admin', adminRouter(checker));
+app.use('/api/admin', adminRouter(checker, status));
 
 // Handles any requests that don't match the ones above
 app.get(/.*/, (req, res) => {
