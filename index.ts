@@ -18,7 +18,8 @@ import { CurrentStatusModule } from './current-status.js';
 import { NotificationsModule } from './notifications.js';
 import { getReopeningEstimate } from './reopening.js';
 import { renderPage } from './seo.js';
-import { renderApp, renderPageContent, renderPageMetadata } from './ssr-renderer.js';
+import { renderRoute } from './ssr-renderer.js';
+import { PAGE_ROUTES, sitemapXml, type PageRoute } from './shared/routes.js';
 import { verifyUnsubscribeToken } from './unsubscribe.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -86,48 +87,39 @@ async function getShellHtml(): Promise<string> {
 	return shellHtml;
 }
 
-// the server-seeded data for the two full-SSR routes; only the homepage
-// also names the address alerts come from
-async function buildInitialData(includeEmail: boolean) {
+// the server-seeded data for 'app' routes, per the route table: the
+// homepage gets the full seed (captcha, the address alerts come from),
+// the map gets status only so its banner is in the first HTML
+function buildInitialData(route: PageRoute) {
 	return {
 		currentStatus: status.current(),
-		captchaCode: randomInt(1000, 9999),
-		renderedAt: Date.now(),
 		siteUrl: seoSiteUrl,
-		...(includeEmail ? { notificationFromEmail: process.env.SMTP_FROM_EMAIL || undefined } : {})
+		...(route.seed === 'full'
+			? {
+					captchaCode: randomInt(1000, 9999),
+					renderedAt: Date.now(),
+					notificationFromEmail: process.env.SMTP_FROM_EMAIL || undefined
+				}
+			: {})
 	};
 }
 
-// the two full-SSR routes render the whole React app on the server;
-// everything else serves the shell and lets the client hydrate
-function serveApp(path: string, includeEmail: boolean) {
-	return async (_req: Request, res: Response) => {
-		const initialData = await buildInitialData(includeEmail);
-		const renderedApp = await renderApp(path, initialData);
-		res.type('html').send(renderPage(await getShellHtml(), { ...renderedApp, initialData }));
-	};
-}
-
-app.get('/', serveApp('/', true));
-// same server-seeded status as the homepage, so the map banner is in
-// the first HTML instead of appearing only after a client fetch
-app.get('/map', serveApp('/map', false));
-
-// these pages render only a heading + description on the server — both
-// come from the PageMetadata routes record — and the React app hydrates
-// the interactive content
-const shellRoutes = ['/history', '/report', '/about'];
-
-for (const path of shellRoutes) {
-	app.get(path, async (_req, res) => {
-		res.type('html').send(
-			renderPage(await getShellHtml(), {
-				metadata: await renderPageMetadata(path, 'Unknown', undefined, seoSiteUrl),
-				markup: await renderPageContent(path)
-			})
-		);
+// page routes come from the one route table (shared/routes.ts):
+// 'app' routes server-render the whole React app with seeded data,
+// 'shell' routes render only heading + metadata for crawlers, and
+// 'client' routes fall through to the catchall below
+for (const route of PAGE_ROUTES) {
+	if (route.render === 'client') continue;
+	app.get(route.path, async (_req: Request, res: Response) => {
+		const initialData = route.render === 'app' ? buildInitialData(route) : undefined;
+		const rendered = await renderRoute(route.path, seoSiteUrl, initialData);
+		res.type('html').send(renderPage(await getShellHtml(), { ...rendered, initialData }));
 	});
 }
+
+app.get('/sitemap.xml', (_req, res) => {
+	res.type('application/xml').send(sitemapXml(seoSiteUrl));
+});
 
 // Serve the static files from the React app
 app.use(express.static(join(__dirname, '/client/build')));

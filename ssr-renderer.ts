@@ -3,27 +3,12 @@
 import type { AppInitialData } from './client/src/App/app-data.js';
 
 type ServerRenderer = {
-	renderApp: (url: string, initialData: AppInitialData) => { markup: string; styles: string; metadata: string };
-	renderMetadata: (pathname: string, status: string, lastCheck: string | undefined, siteUrl: string) => string;
-	renderPageContent: (pathname: string) => string;
+	renderRoute: (pathname: string, siteUrl: string, initialData?: AppInitialData) => { markup: string; styles: string; metadata: string };
 };
 
-async function loadRenderer() {
+/** Server-render a page by its route-table render kind (see shared/routes.ts). */
+export async function renderRoute(pathname: string, siteUrl: string, initialData?: AppInitialData) {
 	const entryUrl = new URL('./client/build-ssr/entry-server.js', import.meta.url);
-	return (await import(entryUrl.href)) as ServerRenderer;
-}
-
-export async function renderApp(url: string, initialData: AppInitialData) {
-	const renderer = await loadRenderer();
-	return renderer.renderApp(url, initialData);
-}
-
-export async function renderPageMetadata(pathname: string, status: string, lastCheck: string | undefined, siteUrl: string) {
-	const renderer = await loadRenderer();
-	return renderer.renderMetadata(pathname, status, lastCheck, siteUrl);
-}
-
-export async function renderPageContent(pathname: string) {
-	const renderer = await loadRenderer();
-	return renderer.renderPageContent(pathname);
+	const renderer = (await import(entryUrl.href)) as ServerRenderer;
+	return renderer.renderRoute(pathname, siteUrl, initialData);
 }

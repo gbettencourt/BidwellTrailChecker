@@ -36,10 +36,24 @@ import { TRAIL_PAGE_URL } from './util/Util';
 import { normalizeTrailStatus } from './util/api';
 import type { AppInitialData } from './app-data';
 import { ClientPageMetadata } from './components/PageMetadata';
+import { PAGE_ROUTES } from '../../../shared/routes.js';
 
 type AppProps = {
 	initialUrl?: string;
 	initialData?: AppInitialData;
+};
+
+// the client's half of the route table (shared/routes.ts): which
+// component renders each page. A test keeps this in sync with the
+// table, so adding a page means a table row plus an entry here.
+export const PAGE_ELEMENTS: Record<string, (initialData?: AppInitialData) => ReactNode> = {
+	'/': (initialData) => <SignUp initialData={initialData} />,
+	'/map': (initialData) => <MapPage initialData={initialData} />,
+	'/history': () => <StatusHistory />,
+	'/report': () => <TrailReportPage />,
+	'/about': () => <About />,
+	'/unsubscribe': () => <Unsubscribe />,
+	'/admin': () => <AdminPage />
 };
 
 export const App: React.FC<AppProps> = ({ initialUrl, initialData }) => {
@@ -47,13 +61,9 @@ export const App: React.FC<AppProps> = ({ initialUrl, initialData }) => {
 		<Layout>
 			<Suspense fallback={<Skeleton variant="rounded" height="60vh" />}>
 				<Routes>
-					<Route path="/" element={<SignUp initialData={initialData} />} />
-					<Route path="/unsubscribe" element={<Unsubscribe />} />
-					<Route path="/admin" element={<AdminPage />} />
-					<Route path="/history" element={<StatusHistory />} />
-					<Route path="/report" element={<TrailReportPage />} />
-					<Route path="/about" element={<About />} />
-					<Route path="/map" element={<MapPage initialData={initialData} />} />
+					{PAGE_ROUTES.map((route) => (
+						<Route key={route.path} path={route.path} element={PAGE_ELEMENTS[route.path]?.(initialData)} />
+					))}
 				</Routes>
 			</Suspense>
 		</Layout>
