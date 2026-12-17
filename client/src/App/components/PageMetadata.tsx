@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { normalizeTrailStatus } from '../util/api';
 import type { TrailStatus } from '../../../../shared-types.js';
+import { routeFor } from '../../../../shared/routes.js';
 
 export type PageMetadataProps = {
 	title: string;
@@ -21,55 +22,11 @@ type MetadataContext = {
 const PARK_NAME = 'Upper Bidwell Park trails';
 const PAGE_TITLE = 'Bidwell Trail Checker';
 
-// one record for every page's metadata — the heading is for the
-// server-rendered shell of the history/report/about pages (see
-// getPageContent); the other routes have no shell
-type PageRoute = {
-	title: string;
-	description: string;
-	noIndex?: boolean;
-	heading?: string;
-};
-
-const PAGE_ROUTES: Record<string, PageRoute> = {
-	'/map': {
-		title: 'Upper Bidwell Park Trail Map | Bidwell Trail Checker',
-		description:
-			'Explore bike-legal trails in Upper Bidwell Park, Chico, California, including trails that remain open during park closures.'
-	},
-	'/history': {
-		title: 'Bidwell Park Trail Status History | Bidwell Trail Checker',
-		description: 'Review recorded trail openings and closures for Upper Bidwell Park in Chico, California.',
-		heading: 'Upper Bidwell Park trail status history'
-	},
-	'/report': {
-		title: 'Report Trail Status or Issue | Bidwell Trail Checker',
-		description: 'Report a trail status discrepancy or an issue on the Upper Bidwell Park trails in Chico, California.',
-		heading: 'Report a trail status or issue'
-	},
-	'/about': {
-		title: 'About | Bidwell Trail Checker',
-		description:
-			'How Bidwell Trail Checker works: where the Upper Bidwell Park trail status comes from, what it means, and how to get alerts.',
-		heading: 'About Bidwell Trail Checker'
-	},
-	'/unsubscribe': {
-		title: `Unsubscribe | ${PAGE_TITLE}`,
-		description: 'Unsubscribe from Bidwell Park trail status alerts.',
-		noIndex: true
-	},
-	'/admin': {
-		title: `Admin | ${PAGE_TITLE}`,
-		description: 'Manage Bidwell Park trail status.',
-		noIndex: true
-	}
-};
-
-// heading + description for a page's server-rendered shell, from the same
-// record as its metadata; undefined for routes without a shell
+// heading + description for a page's server-rendered shell, from the
+// route table; undefined for routes without a shell
 export function getPageContent(pathname: string): { heading: string; description: string } | undefined {
-	const page = PAGE_ROUTES[pathname];
-	return page?.heading ? { heading: page.heading, description: page.description } : undefined;
+	const page = routeFor(pathname);
+	return page?.heading && page.description ? { heading: page.heading, description: page.description } : undefined;
 }
 
 export function getPageMetadata(pathname: string, context: MetadataContext): PageMetadataProps {
@@ -131,15 +88,11 @@ export function getPageMetadata(pathname: string, context: MetadataContext): Pag
 		};
 	}
 
-	const page = PAGE_ROUTES[pathname] ?? {
-		title: PAGE_TITLE,
-		description: 'Trail status and alerts for Upper Bidwell Park in Chico, California.',
-		noIndex: true
-	};
+	const page = routeFor(pathname);
 	return {
-		title: page.title,
-		description: page.description,
-		...(page.noIndex ? { noIndex: true } : {}),
+		title: page?.title ?? PAGE_TITLE,
+		description: page?.description ?? 'Trail status and alerts for Upper Bidwell Park in Chico, California.',
+		...(!page || page.noIndex ? { noIndex: true } : {}),
 		canonical,
 		image
 	};
