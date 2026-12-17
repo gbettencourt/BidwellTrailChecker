@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { dryingInches, estimateReopening, getReopeningEstimate, isCityBusinessDay } from './reopening.js';
+import { dryingInches, estimateReopening, getReopeningEstimate, isCityBusinessDay, vagueEtaText } from './reopening.js';
 import type { CurrentStatus } from './shared-types.js';
 import type { DayWeather } from './weather.js';
 
@@ -85,8 +85,7 @@ describe('reopening', () => {
 				day('2026-11-24', 0, 7, 55),
 				day('2026-11-25', 0, 7, 55)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
-			expect(estimate.available).toBe(true);
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			// wetness reaches zero Tuesday Nov 24, but the estimate waits
 			// for a second dry day, so Wednesday Nov 25
 			expect(estimate.estimatedDate).toBe('2026-11-25');
@@ -103,7 +102,7 @@ describe('reopening', () => {
 				day('2026-11-19', 0, 8, 65),
 				day('2026-11-20', 0, 8, 65)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-19');
 			expect(estimate.rainInches).toBe(0.2);
 			expect(estimate.sunnyDays).toBe(3);
@@ -116,7 +115,7 @@ describe('reopening', () => {
 				d.setDate(d.getDate() + i);
 				return day(d.toISOString().slice(0, 10), 0.5, 0, 50);
 			});
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBeNull();
 			expect(estimate.rainInches).toBe(2);
 		});
@@ -138,7 +137,7 @@ describe('reopening', () => {
 			// 15 in of rain uncapped would take ~3 weeks to dry at 0.7 in/day;
 			// capped at 3 in it takes 5 dry days to reach zero, plus one
 			// extra dry day before the reopening is called
-			const estimate = estimateReopening(days, '2025-12-16T10:00:00Z', '2025-12-26');
+			const estimate = estimateReopening(days, '2025-12-16', '2025-12-26');
 			expect(estimate.estimatedDate).toBe('2025-12-31');
 		});
 
@@ -148,13 +147,13 @@ describe('reopening', () => {
 				d.setDate(d.getDate() + i);
 				return day(d.toISOString().slice(0, 10), 2, 0, 50);
 			});
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBeNull();
 		});
 
 		test('says today when there has been no rain since the closure', () => {
 			const days = [dry('2026-11-16'), dry('2026-11-17'), dry('2026-11-18'), dry('2026-11-19')];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-19');
 			expect(estimate.rainInches).toBe(0);
 		});
@@ -168,7 +167,7 @@ describe('reopening', () => {
 				day('2026-11-18', 0, 8, 70),
 				day('2026-11-19', 0, 8, 70)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-17');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-17');
 			// wetness reaches zero Wednesday Nov 18, but the estimate waits
 			// for a second dry day, so Thursday Nov 19
 			expect(estimate.estimatedDate).toBe('2026-11-19');
@@ -185,7 +184,7 @@ describe('reopening', () => {
 				day('2026-11-23', 0, 8, 70)
 			];
 			// 1.4 in dries at 0.7 in/day, so the trails are dry Saturday Nov 21
-			const estimate = estimateReopening(days, '2026-11-19T10:00:00Z', '2026-11-20');
+			const estimate = estimateReopening(days, '2026-11-19', '2026-11-20');
 			expect(estimate.estimatedDate).toBe('2026-11-23');
 		});
 
@@ -200,7 +199,7 @@ describe('reopening', () => {
 			// 0.7 in dries in one day, so the trails are dry Friday Nov 20,
 			// but that is only the first dry day — the estimate waits for a
 			// second, which lands on Monday Nov 23 after the weekend
-			const estimate = estimateReopening(days, '2026-11-19T10:00:00Z', '2026-11-20');
+			const estimate = estimateReopening(days, '2026-11-19', '2026-11-20');
 			expect(estimate.estimatedDate).toBe('2026-11-23');
 		});
 
@@ -222,7 +221,7 @@ describe('reopening', () => {
 				day('2026-11-29', 0, 8, 65),
 				day('2026-11-30', 0, 8, 65)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-28');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-28');
 			expect(estimate.estimatedDate).toBe('2026-11-30');
 		});
 
@@ -258,7 +257,7 @@ describe('reopening', () => {
 				day('2026-12-01', 0.047, 8.86, 60.5),
 				day('2026-12-02', 0, 8.5, 60)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T20:30:00Z', '2026-11-25');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-25');
 			expect(estimate.estimatedDate).toBe('2026-12-02');
 			expect(estimate.rainInches).toBe(3.3);
 			expect(estimate.sunnyDays).toBe(5);
@@ -294,7 +293,7 @@ describe('reopening', () => {
 				dry('2026-11-30'),
 				dry('2026-12-01')
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-30');
 		});
 
@@ -326,7 +325,7 @@ describe('reopening', () => {
 				dry('2026-11-30'),
 				dry('2026-12-01')
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-30');
 		});
 
@@ -353,7 +352,7 @@ describe('reopening', () => {
 				day('2026-11-25', 0, 7, 55),
 				day('2026-11-26', 0.05, 8, 60)
 			];
-			const estimate = estimateReopening(days, '2026-11-16T10:00:00Z', '2026-11-19');
+			const estimate = estimateReopening(days, '2026-11-16', '2026-11-19');
 			expect(estimate.estimatedDate).toBe('2026-11-25');
 		});
 	});
@@ -371,8 +370,60 @@ describe('reopening', () => {
 			const fetchImpl = (async () => {
 				throw new Error('should not fetch');
 			}) as unknown as typeof fetch;
-			expect(await getReopeningEstimate(current('Open', '2026-12-07T12:00:00Z'), fetchImpl)).toEqual({ available: false });
-			expect(await getReopeningEstimate(current('Unknown', null), fetchImpl)).toEqual({ available: false });
+			expect(await getReopeningEstimate(current('Open', '2026-12-07T12:00:00Z'), { fetchImpl })).toEqual({ available: false });
+			expect(await getReopeningEstimate(current('Unknown', null), { fetchImpl })).toEqual({ available: false });
+		});
+
+		test('a closure recorded in the evening Pacific counts that Chico day', async () => {
+			// 2026-11-17T02:00Z is Nov 16, 6 PM in Chico; the old UTC-date
+			// slice started the stats on Nov 17 and missed the closure
+			// day's rain
+			const dates = Array.from({ length: 17 }, (_, i) => `2026-11-${String(9 + i).padStart(2, '0')}`);
+			const body = {
+				daily: {
+					time: dates,
+					precipitation_sum: dates.map((d) => (d === '2026-11-16' ? 0.5 : 0)),
+					temperature_2m_max: dates.map(() => 60),
+					sunshine_duration: dates.map(() => 28800)
+				}
+			};
+			const fetchImpl = (async () => ({ ok: true, json: async () => body })) as unknown as typeof fetch;
+			const estimate = await getReopeningEstimate(current('Closed', '2026-11-17T02:00:00Z'), {
+				fetchImpl,
+				today: '2026-11-19'
+			});
+			expect(estimate.available).toBe(true);
+			if (estimate.available) {
+				expect(estimate.rainInches).toBe(0.5);
+				expect(estimate.closedSince).toBe('2026-11-17T02:00:00Z');
+				expect(estimate.etaText).toBe('Today');
+			}
+		});
+	});
+
+	describe('vagueEtaText', () => {
+		test('uses the near buckets for today through 3 days out', () => {
+			expect(vagueEtaText('2026-11-25', '2026-11-25')).toBe('Today');
+			expect(vagueEtaText('2026-11-24', '2026-11-25')).toBe('Today');
+			expect(vagueEtaText('2026-11-26', '2026-11-25')).toBe('Tomorrow');
+			expect(vagueEtaText('2026-11-27', '2026-11-25')).toBe('In 2–3 days');
+			expect(vagueEtaText('2026-11-28', '2026-11-25')).toBe('In 2–3 days');
+		});
+
+		test('says sometime this week only for a date in the same Monday–Sunday week', () => {
+			expect(vagueEtaText('2026-11-29', '2026-11-25')).toBe('Sometime this week');
+			expect(vagueEtaText('2026-11-27', '2026-11-23')).toBe('Sometime this week');
+		});
+
+		test('says next week for a date in the following week, within 7 days', () => {
+			expect(vagueEtaText('2026-12-01', '2026-11-25')).toBe('Next week');
+			expect(vagueEtaText('2026-11-30', '2026-11-25')).toBe('Next week');
+			expect(vagueEtaText('2026-11-30', '2026-11-23')).toBe('Next week');
+		});
+
+		test('says more than a week away with no date, or one over 7 days out', () => {
+			expect(vagueEtaText(null, '2026-11-25')).toBe('More than a week away');
+			expect(vagueEtaText('2026-12-08', '2026-11-25')).toBe('More than a week away');
 		});
 	});
 });

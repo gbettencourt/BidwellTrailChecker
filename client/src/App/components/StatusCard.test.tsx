@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { StatusCard, formatLastCheck, vagueEtaText } from './StatusCard';
+import { StatusCard, formatLastCheck } from './StatusCard';
 
 const NOW = new Date('2026-11-15T20:00:00Z').getTime();
 
@@ -22,34 +22,6 @@ describe('formatLastCheck', () => {
 
 	it('falls back to a full date for older checks', () => {
 		expect(formatLastCheck('2026-11-10T20:00:00Z', NOW)).toBe('11/10/2026, 12:00:00 PM');
-	});
-});
-
-describe('vagueEtaText', () => {
-	it('uses the near buckets for today through 3 days out', () => {
-		expect(vagueEtaText('2026-11-25', '2026-11-25')).toBe('Today');
-		expect(vagueEtaText('2026-11-24', '2026-11-25')).toBe('Today');
-		expect(vagueEtaText('2026-11-26', '2026-11-25')).toBe('Tomorrow');
-		expect(vagueEtaText('2026-11-27', '2026-11-25')).toBe('In 2–3 days');
-		expect(vagueEtaText('2026-11-28', '2026-11-25')).toBe('In 2–3 days');
-	});
-
-	it('says sometime this week only for a date in the same Monday–Sunday week', () => {
-		// Wed Nov 25 → Sun Nov 29 is the same week; Mon Nov 30 is the next
-		expect(vagueEtaText('2026-11-29', '2026-11-25')).toBe('Sometime this week');
-		expect(vagueEtaText('2026-11-27', '2026-11-23')).toBe('Sometime this week');
-	});
-
-	it('says next week for a date in the following week, within 7 days', () => {
-		// the live case: Wed Nov 25 → Tue Dec 1 is 6 days out, next week
-		expect(vagueEtaText('2026-12-01', '2026-11-25')).toBe('Next week');
-		expect(vagueEtaText('2026-11-30', '2026-11-25')).toBe('Next week');
-		expect(vagueEtaText('2026-11-30', '2026-11-23')).toBe('Next week');
-	});
-
-	it('says more than a week away with no date, or one over 7 days out', () => {
-		expect(vagueEtaText(null, '2026-11-25')).toBe('More than a week away');
-		expect(vagueEtaText('2026-12-08', '2026-11-25')).toBe('More than a week away');
 	});
 });
 
@@ -118,6 +90,7 @@ describe('StatusCard reopening estimate', () => {
 	const estimate = {
 		available: true,
 		estimatedDate: '2026-11-21',
+		etaText: 'More than a week away',
 		closedSince: '2026-11-15T10:00:00Z',
 		rainInches: 1.7,
 		sunnyDays: 1,
@@ -142,7 +115,10 @@ describe('StatusCard reopening estimate', () => {
 	});
 
 	it('shows the estimated reopening with the weather behind it', async () => {
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 2) }) });
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 2), etaText: 'In 2–3 days' })
+		});
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('Estimated reopening')).toBeInTheDocument());
 		expect(screen.getByText('In 2–3 days')).toBeInTheDocument();
@@ -152,32 +128,44 @@ describe('StatusCard reopening estimate', () => {
 	});
 
 	it('says Today when the estimate is today', async () => {
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: TODAY }) });
+		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: TODAY, etaText: 'Today' }) });
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('Today')).toBeInTheDocument());
 	});
 
 	it('says Tomorrow when the estimate is tomorrow', async () => {
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 1) }) });
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 1), etaText: 'Tomorrow' })
+		});
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('Tomorrow')).toBeInTheDocument());
 	});
 
 	it('says sometime this week when the estimate is later in the week', async () => {
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 4) }) });
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 4), etaText: 'Sometime this week' })
+		});
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('Sometime this week')).toBeInTheDocument());
 	});
 
 	it('says next week when the estimate is in the following week', async () => {
 		// the live case: Wed Nov 25 → Tue Dec 1
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 6) }) });
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({ ...estimate, estimatedDate: datePlusDays(TODAY, 6), etaText: 'Next week' })
+		});
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('Next week')).toBeInTheDocument());
 	});
 
 	it('says more than a week away when no date is in the forecast', async () => {
-		fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ...estimate, estimatedDate: null }) });
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({ ...estimate, estimatedDate: null, etaText: 'More than a week away' })
+		});
 		renderClosedCard();
 		await waitFor(() => expect(screen.getByText('More than a week away')).toBeInTheDocument());
 	});
