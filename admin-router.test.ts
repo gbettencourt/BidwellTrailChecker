@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { logInfo } from './logger.js';
+import { createAdminRouter, type AdminRouterConfig } from './admin-router.js';
 import type Checker from './checker.js';
 import type { CurrentStatusModule } from './current-status.js';
 import type { CurrentStatus, OverrideValue } from './shared-types.js';
@@ -75,6 +76,14 @@ const stubSubscribers = {
 	}
 };
 
+const config: AdminRouterConfig = {
+	adminPassword: 'testpass123',
+	adminSecret: 'test-secret-123',
+	adminEmail: 'admin@example.com',
+	appUrl: 'https://trails.example',
+	smsConfigured: false
+};
+
 const seedSubscribers = () => {
 	stubSubscribers.list = [
 		{ id: 1, email: 'admin@example.com', phone: '5551234567' },
@@ -87,28 +96,23 @@ describe('admin-router', () => {
 		originalCwd = process.cwd();
 		tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'btc-admin-'));
 		process.chdir(tmp);
-		process.env.ADMIN_PASSWORD = 'testpass123';
-		process.env.ADMIN_SECRET = 'test-secret-123';
-		process.env.SMTP_ADMIN_EMAIL = 'admin@example.com';
-		process.env.APP_URL = 'https://trails.example';
 		// silence the logger's console dual-write during tests
 		originalConsole = { log: console.log, warn: console.warn, error: console.error };
 		console.log = () => {};
 		console.warn = () => {};
 		console.error = () => {};
 		seedSubscribers();
-		// import after env: the router reads ADMIN_PASSWORD/ADMIN_SECRET at import time
-		const { default: adminRouter } = await import('./admin-router.js');
 		const app = express();
 		app.use(express.json());
 		app.use(
 			'/api/admin',
-			adminRouter(
-				stubChecker as unknown as Checker,
-				stubStatus as unknown as CurrentStatusModule,
-				stubSubscribers as unknown as SubscribersModule,
-				stubNotifications as unknown as NotificationsModule
-			)
+			createAdminRouter({
+				checker: stubChecker as unknown as Checker,
+				status: stubStatus as unknown as CurrentStatusModule,
+				subscribers: stubSubscribers as unknown as SubscribersModule,
+				notifications: stubNotifications as unknown as NotificationsModule,
+				config
+			})
 		);
 		server = app.listen(0);
 		await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -147,8 +151,9 @@ describe('admin-router', () => {
 			headers: { 'Content-Type': 'application/json', ...headers },
 			body: JSON.stringify(body)
 		});
-	// the lockout is global, so every lockout test leaves it clear for the
-	// next test by moving time past the lock and logging in
+	// lockout state lives in the router closure, shared across these
+	// tests, so every lockout test leaves it clear for the next test by
+	// moving time past the lock and logging in
 	const clearLockout = async () => {
 		const realNow = Date.now();
 		const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 16 * 60 * 1000);
@@ -237,14 +242,10 @@ describe('admin-router', () => {
 		seedSubscribers();
 	});
 	test('test-sms reports incomplete Twilio config, then sends when configured', async () => {
-		delete process.env.SMS_SID;
-		delete process.env.SMS_TOKEN;
-		delete process.env.SMS_FROM;
+		config.smsConfigured = false;
 		const incomplete = await fetch(`${baseUrl}/test-sms`, { method: 'POST', headers: authHeaders() });
 		expect(incomplete.status).toBe(500);
-		process.env.SMS_SID = 'ACtest';
-		process.env.SMS_TOKEN = 'test-token';
-		process.env.SMS_FROM = '5550001111';
+		config.smsConfigured = true;
 		const good = await fetch(`${baseUrl}/test-sms`, { method: 'POST', headers: authHeaders() });
 		expect(good.status).toBe(200);
 		expect(await good.json()).toEqual({ ok: true });

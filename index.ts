@@ -1,5 +1,4 @@
-// loads .env first — admin-router reads ADMIN_PASSWORD/ADMIN_SECRET at
-// module level, so the config has to run during import evaluation
+// loads .env before anything reads process.env
 import './env.js';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -12,7 +11,7 @@ import { randomInt } from 'node:crypto';
 import Checker from './checker.js';
 import { InvalidPhoneError, SubscribersModule } from './subscribers.js';
 import { fileURLToPath } from 'url';
-import adminRouter from './admin-router.js';
+import { createAdminRouter } from './admin-router.js';
 import { logError, logInfo, logWarn } from './logger.js';
 import { CurrentStatusModule } from './current-status.js';
 import { NotificationsModule } from './notifications.js';
@@ -276,7 +275,22 @@ app.post('/api/unsubscribe/oneclick', express.urlencoded({ extended: false }), a
 	res.sendStatus(ok ? 200 : 400);
 });
 
-app.use('/api/admin', adminRouter(checker, status, subscribers, notifications));
+app.use(
+	'/api/admin',
+	createAdminRouter({
+		checker,
+		status,
+		subscribers,
+		notifications,
+		config: {
+			adminPassword: process.env.ADMIN_PASSWORD!,
+			adminSecret: process.env.ADMIN_SECRET!,
+			adminEmail: process.env.SMTP_ADMIN_EMAIL,
+			appUrl: process.env.APP_URL,
+			smsConfigured: Boolean(process.env.SMS_SID && process.env.SMS_TOKEN && process.env.SMS_FROM)
+		}
+	})
+);
 
 // Handles any requests that don't match the ones above
 app.get(/.*/, (req, res) => {
