@@ -3,12 +3,13 @@ import jwt from 'jsonwebtoken';
 import type { CurrentStatusModule } from './current-status.js';
 import type { OverrideValue } from './shared-types.js';
 import Checker from './checker.js';
-import DbUtil, { User } from './db.js';
+import type { Subscriber, SubscribersModule } from './subscribers.js';
 import { getLatestLogId, getLogEntries, logError, logInfo } from './logger.js';
 
 const router = express.Router();
 let checker: Checker;
 let status: CurrentStatusModule;
+let subscribers: SubscribersModule;
 
 /**
  * ===== CONFIG =====
@@ -16,14 +17,13 @@ let status: CurrentStatusModule;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD!;
 const ADMIN_SECRET = process.env.ADMIN_SECRET!;
 
-async function findAdminUser(): Promise<{ admin: User } | { status: number; error: string }> {
+async function findAdminUser(): Promise<{ admin: Subscriber } | { status: number; error: string }> {
 	const adminEmail = process.env.SMTP_ADMIN_EMAIL;
 	if (!adminEmail) {
 		return { status: 500, error: 'SMTP_ADMIN_EMAIL is not configured' };
 	}
 
-	const users = await new DbUtil().fetchUsers();
-	const admin = users.find((user) => user.email.trim().toLowerCase() === adminEmail.trim().toLowerCase());
+	const admin = subscribers.findByEmail(adminEmail);
 	if (!admin) {
 		return { status: 500, error: 'SMTP_ADMIN_EMAIL was not found in the user database' };
 	}
@@ -134,7 +134,7 @@ router.get('/logs', (req, res) => {
 });
 
 router.get('/users', async (_req, res) => {
-	res.json(await new DbUtil().fetchEmails());
+	res.json(subscribers.emails());
 });
 
 router.post('/test-email', async (req, res) => {
@@ -229,8 +229,9 @@ router.post('/refresh', async (_req, res) => {
 	res.json({ ok: true, current: status.current() });
 });
 
-export default (checkerInstance: Checker, statusInstance: CurrentStatusModule) => {
+export default (checkerInstance: Checker, statusInstance: CurrentStatusModule, subscribersInstance: SubscribersModule) => {
 	checker = checkerInstance;
 	status = statusInstance;
+	subscribers = subscribersInstance;
 	return router;
 };

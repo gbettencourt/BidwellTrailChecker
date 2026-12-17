@@ -5,7 +5,7 @@ import path from 'node:path';
 import type Checker from './checker.js';
 import { CurrentStatusModule } from './current-status.js';
 import type { StatusEvent } from './shared-types.js';
-import type { User } from './db.js';
+import { SubscribersModule, type Subscriber } from './subscribers.js';
 
 // trimmed-down copy of the status table on the city's Trail, Gate, & Facility Status page
 const page = (north: string, south: string) => `
@@ -45,6 +45,7 @@ const fakeTransporter = {
 };
 
 let statusModule: CurrentStatusModule;
+let subscribersModule: SubscribersModule;
 
 // a checker wired to a real current-status module over the temp files,
 // seeded with the given history / override, notifying through the checker
@@ -57,9 +58,11 @@ async function stubbedChecker(seed: { history?: StatusEvent[]; override?: string
 		overrideFile: path.join(tmp, 'trailOverride.json'),
 		notify: (status) => checker.sendNotifications(status)
 	});
-	const checker = new CheckerClass(statusModule, false);
+	subscribersModule = new SubscribersModule({ file: path.join(tmp, 'db.json') });
+	const checker = new CheckerClass(statusModule, subscribersModule, false);
 	(checker as unknown as { getTransporter: () => unknown }).getTransporter = () => fakeTransporter;
 	await statusModule.init();
+	await subscribersModule.init();
 	return checker;
 }
 
@@ -205,7 +208,7 @@ describe('checker', () => {
 	});
 	test('sendStatusEmail uses the given transporter and adds one-click unsubscribe headers', async () => {
 		const checker = await stubbedChecker();
-		const user: User = { id: 1, email: 'a@example.com', phone: '' };
+		const user: Subscriber = { id: 1, email: 'a@example.com', phone: '' };
 		const info = await checker.sendStatusEmail('Closed', user, fakeTransporter as unknown as Parameters<Checker['sendStatusEmail']>[2]);
 		expect(info.messageId).toBe('fake-1');
 		expect(sent.length).toBe(1);
@@ -218,20 +221,20 @@ describe('checker', () => {
 		// getTransporter reuses one transporter per Checker, so each case
 		// needs a fresh instance to see the new env
 		delete process.env.SMTP_HOST;
-		const gmail = new CheckerClass(statusModule, false).getTransporter() as unknown as {
+		const gmail = new CheckerClass(statusModule, subscribersModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(gmail.options.service).toBe('Gmail');
 		process.env.SMTP_HOST = 'smtp.example';
 		process.env.SMTP_PORT = '465';
-		const smtps = new CheckerClass(statusModule, false).getTransporter() as unknown as {
+		const smtps = new CheckerClass(statusModule, subscribersModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(smtps.options.host).toBe('smtp.example');
 		expect(smtps.options.port).toBe(465);
 		expect(smtps.options.secure).toBe(true);
 		process.env.SMTP_PORT = '587';
-		const smtp = new CheckerClass(statusModule, false).getTransporter() as unknown as {
+		const smtp = new CheckerClass(statusModule, subscribersModule, false).getTransporter() as unknown as {
 			options: { service?: string; host?: string; port?: number; secure?: boolean };
 		};
 		expect(smtp.options.secure).toBe(false);
@@ -258,7 +261,7 @@ describe('checker', () => {
 	});
 	test('sendRegEmail sends the welcome email to the new user', async () => {
 		const checker = await stubbedChecker();
-		const user: User = { id: 3, email: 'new@example.com', phone: '' };
+		const user: Subscriber = { id: 3, email: 'new@example.com', phone: '' };
 		await checker.sendRegEmail(user);
 		expect(sent.length).toBe(1);
 		expect(sent[0].to).toBe('new@example.com');

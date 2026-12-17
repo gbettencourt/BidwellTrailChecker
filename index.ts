@@ -10,7 +10,7 @@ import { join, dirname } from 'path';
 import { readFile } from 'node:fs/promises';
 import { randomInt } from 'node:crypto';
 import Checker from './checker.js';
-import DbUtil, { User } from './db.js';
+import { InvalidPhoneError, SubscribersModule } from './subscribers.js';
 import { fileURLToPath } from 'url';
 import adminRouter from './admin-router.js';
 import { logError, logInfo, logWarn } from './logger.js';
@@ -37,15 +37,23 @@ const status = new CurrentStatusModule({
 		});
 	}
 });
-const checker = new Checker(status, false);
-// load history + override before serving or checking, so the first page
-// view and the first check both start from the real current status
+// the subscriber list has one owner too (subscribers.ts)
+const subscribers = new SubscribersModule({
+	onError: (error) => {
+		void checker.sendMail({
+			to: process.env.SMTP_ADMIN_EMAIL,
+			subject: 'Trail Checker: subscriber list unreadable',
+			text: `db.json could not be read at startup, so the site is running with no subscribers and subscriber writes are refused until it is fixed. The file was left untouched.\n\nError: ${error}`
+		});
+	}
+});
+const checker = new Checker(status, subscribers, false);
+// load history + override and subscribers before serving or checking, so
+// the first page view and the first check start from the real state
 await status.init();
+await subscribers.init();
 checker.startScheduler();
 checker.fetchStatus();
-
-//init db client
-const dbUtil = new DbUtil();
 
 const app = express();
 
@@ -203,26 +211,26 @@ app.post(
 		logInfo('register new email=' + email);
 		logInfo('register new phone=' + phone);
 
-		const users = await dbUtil.fetchUsers();
-		const existingUser = users.find((user) => user.email === email);
+		try {
+			const { subscriber, created } = await subscribers.register(email, phone);
+			logInfo(
+				created ? `registered new subscriber, email=${subscriber.email}` : `updating existing subscriber, email=${subscriber.email}`
+			);
 
-		let user: User;
-		if (existingUser) {
-			logInfo(`updating existing user, email=${email}, phone=${phone}`);
-			existingUser.phone = phone;
-			await dbUtil.save();
-			user = existingUser;
-		} else {
-			user = await dbUtil.addUser(email, phone);
+			//send confirmation emails (errors are logged inside the checker)
+			checker.sendNewUserNotification(subscriber.email, subscriber.phone, created ? undefined : subscriber);
+			checker.sendRegEmail(subscriber);
+
+			res.send({
+				success: true
+			});
+		} catch (error) {
+			if (error instanceof InvalidPhoneError) {
+				return res.status(400).json({ success: false, error: 'invalid email/phone' });
+			}
+			logError('Failed to register subscriber', error);
+			return res.status(500).json({ success: false, error: 'Signups are temporarily unavailable.' });
 		}
-
-		//send confirmation emails (errors are logged inside the checker)
-		checker.sendNewUserNotification(email, phone, existingUser);
-		checker.sendRegEmail(user);
-
-		res.send({
-			success: true
-		});
 	}
 );
 
@@ -238,9 +246,13 @@ app.post('/api/rmemail', [check('email').isEmail()], async (req: Request, res: R
 	}
 	const email = req.body.email;
 	logInfo('removing email=' + email);
+	try {
+		await subscribers.removeByEmail(email);
+	} catch (error) {
+		logError('Failed to remove subscriber', error);
+		return res.status(500).json({ success: false, error: 'Unsubscribe is temporarily unavailable.' });
+	}
 	checker.sendUserUnsubNotification(email);
-
-	await dbUtil.removeUser(email);
 	res.send({
 		success: true
 	});
@@ -248,7 +260,7 @@ app.post('/api/rmemail', [check('email').isEmail()], async (req: Request, res: R
 
 // unsubscribe from a signed link in an email (u = user id, t = token); unknown or already-removed users succeed quietly
 async function unsubscribeFromLink(id: unknown, token: unknown) {
-	const user = await dbUtil.fetchUser(Number(id));
+	const user = subscribers.findById(Number(id));
 	if (!user) return true;
 	if (!verifyUnsubscribeToken(user, String(token))) {
 		logWarn(`Invalid unsubscribe link for user id=${id}`);
@@ -256,8 +268,8 @@ async function unsubscribeFromLink(id: unknown, token: unknown) {
 	}
 
 	logInfo(`unsubscribing via email link, email=${user.email}`);
+	await subscribers.removeById(user.id);
 	checker.sendUserUnsubNotification(user.email);
-	await dbUtil.removeUser(user.email);
 	return true;
 }
 
@@ -272,7 +284,7 @@ app.post('/api/unsubscribe/oneclick', express.urlencoded({ extended: false }), a
 	res.sendStatus(ok ? 200 : 400);
 });
 
-app.use('/api/admin', adminRouter(checker, status));
+app.use('/api/admin', adminRouter(checker, status, subscribers));
 
 // Handles any requests that don't match the ones above
 app.get(/.*/, (req, res) => {

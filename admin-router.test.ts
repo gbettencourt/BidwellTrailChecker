@@ -10,7 +10,7 @@ import { logInfo } from './logger.js';
 import type Checker from './checker.js';
 import type { CurrentStatusModule } from './current-status.js';
 import type { CurrentStatus, OverrideValue } from './shared-types.js';
-import type { User } from './db.js';
+import type { Subscriber, SubscribersModule } from './subscribers.js';
 
 let tmp: string;
 let originalCwd: string;
@@ -22,7 +22,7 @@ let token: string;
 const assertOverrideCalls: string[] = [];
 const clearOverrideCalls: number[] = [];
 const fetchStatusCalls: number[] = [];
-const sendStatusEmailCalls: { status: string; user: User }[] = [];
+const sendStatusEmailCalls: { status: string; user: Subscriber }[] = [];
 const sendSmsCalls: { phone: string; body: string }[] = [];
 
 // the router only needs the checker methods its routes call
@@ -30,7 +30,7 @@ const stubChecker = {
 	fetchStatus: async () => {
 		fetchStatusCalls.push(1);
 	},
-	sendStatusEmail: async (status: string, user: User) => {
+	sendStatusEmail: async (status: string, user: Subscriber) => {
 		sendStatusEmailCalls.push({ status, user });
 		return { messageId: 'stub-message-id' };
 	},
@@ -56,16 +56,26 @@ const stubStatus = {
 	}
 };
 
-const seedDb = () =>
-	fs.writeFileSync(
-		path.join(tmp, 'db.json'),
-		JSON.stringify({
-			users: [
-				{ id: 1, email: 'admin@example.com', phone: '5551234567' },
-				{ id: 2, email: 'rider@example.com', phone: '' }
-			]
-		})
-	);
+// a stand-in subscribers module over an in-memory list
+const stubSubscribers = {
+	list: [
+		{ id: 1, email: 'admin@example.com', phone: '5551234567' },
+		{ id: 2, email: 'rider@example.com', phone: '' }
+	] as Subscriber[],
+	findByEmail(email: string) {
+		return this.list.find((s) => s.email === email.trim().toLowerCase());
+	},
+	emails() {
+		return this.list.map((s) => s.email);
+	}
+};
+
+const seedSubscribers = () => {
+	stubSubscribers.list = [
+		{ id: 1, email: 'admin@example.com', phone: '5551234567' },
+		{ id: 2, email: 'rider@example.com', phone: '' }
+	];
+};
 
 describe('admin-router', () => {
 	beforeAll(async () => {
@@ -81,12 +91,19 @@ describe('admin-router', () => {
 		console.log = () => {};
 		console.warn = () => {};
 		console.error = () => {};
-		seedDb();
+		seedSubscribers();
 		// import after env: the router reads ADMIN_PASSWORD/ADMIN_SECRET at import time
 		const { default: adminRouter } = await import('./admin-router.js');
 		const app = express();
 		app.use(express.json());
-		app.use('/api/admin', adminRouter(stubChecker as unknown as Checker, stubStatus as unknown as CurrentStatusModule));
+		app.use(
+			'/api/admin',
+			adminRouter(
+				stubChecker as unknown as Checker,
+				stubStatus as unknown as CurrentStatusModule,
+				stubSubscribers as unknown as SubscribersModule
+			)
+		);
 		server = app.listen(0);
 		await new Promise<void>((resolve) => server.once('listening', resolve));
 		baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin`;
@@ -207,11 +224,11 @@ describe('admin-router', () => {
 		expect(sendStatusEmailCalls[0].status).toBe('Open');
 		expect(sendStatusEmailCalls[0].user.email).toBe('admin@example.com');
 	});
-	test('test-email fails when the admin user is not in the database', async () => {
-		fs.writeFileSync(path.join(tmp, 'db.json'), JSON.stringify({ users: [{ id: 2, email: 'rider@example.com', phone: '' }] }));
+	test('test-email fails when the admin user is not a subscriber', async () => {
+		stubSubscribers.list = [{ id: 2, email: 'rider@example.com', phone: '' }];
 		const res = await postJson(`${baseUrl}/test-email`, { status: 'open' }, authHeaders());
 		expect(res.status).toBe(500);
-		seedDb();
+		seedSubscribers();
 	});
 	test('test-sms reports incomplete Twilio config, then sends when configured', async () => {
 		delete process.env.SMS_SID;
