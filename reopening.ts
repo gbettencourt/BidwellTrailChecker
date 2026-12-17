@@ -1,4 +1,5 @@
 import { getDailyWeather, localToday, shiftDate, type DayWeather } from './weather.js';
+import { formatDateLocal } from './shared/format-date-local.js';
 import { logWarn } from './logger.js';
 import type { CurrentStatus, ReopeningEstimate, ReopeningUnavailable } from './shared-types.js';
 
@@ -95,12 +96,21 @@ export function isCityBusinessDay(date: string): boolean {
 	return !holidays.has(date);
 }
 
+export type ReopeningModelResult = {
+	estimatedDate: string | null;
+	rainInches: number;
+	sunnyDays: number;
+	highTempF: number | null;
+};
+
 /**
- * Pure estimate from a daily weather series and a closure start.
- * `today` defaults to the current local date; tests pass it explicitly.
+ * Pure estimate from a daily weather series. All dates are Chico
+ * calendar dates (YYYY-MM-DD): `closedSinceDate` is the Chico day the
+ * closure began, and `days` is the weather window the caller chose
+ * (starting LOOKBACK_DAYS before the closure, so rain that caused the
+ * flip counts). `today` defaults to the current Chico date.
  */
-export function estimateReopening(days: DayWeather[], closedSince: string, today = localToday()): ReopeningEstimate {
-	const start = shiftDate(closedSince.slice(0, 10), -LOOKBACK_DAYS);
+export function estimateReopening(days: DayWeather[], closedSinceDate: string, today = localToday()): ReopeningModelResult {
 	const sorted = [...days].sort((a, b) => (a.date < b.date ? -1 : 1));
 
 	let wetness = 0;
@@ -108,7 +118,6 @@ export function estimateReopening(days: DayWeather[], closedSince: string, today
 	let estimatedDate: string | null = null;
 	for (let i = 0; i < sorted.length; i++) {
 		const day = sorted[i];
-		if (day.date < start) continue;
 		wetness = Math.max(0, wetness + day.precipitationIn - dryingInches(day));
 		wetness = Math.min(wetness, MAX_WETNESS_IN);
 		dryDays = wetness === 0 ? dryDays + 1 : 0;
@@ -127,36 +136,67 @@ export function estimateReopening(days: DayWeather[], closedSince: string, today
 		}
 	}
 
-	const actuals = sorted.filter((d) => d.date >= closedSince.slice(0, 10) && d.date <= today);
+	const actuals = sorted.filter((d) => d.date >= closedSinceDate && d.date <= today);
 	const rainInches = actuals.reduce((sum, d) => sum + d.precipitationIn, 0);
 	const sunnyDays = actuals.filter((d) => d.sunshineHours >= SUNNY_HOURS).length;
 	const highs = actuals.map((d) => d.maxTempF).filter((t): t is number => t !== null);
 	const highTempF = highs.length ? Math.max(...highs) : null;
 
 	return {
-		available: true,
 		estimatedDate,
-		closedSince,
 		rainInches: round1(rainInches),
 		sunnyDays,
 		highTempF
 	};
 }
 
-/** Full estimate for the current closure, or unavailable when the trails are open / data is missing. */
+// the drying model is a rough guess, so the estimate is presented as a
+// vague window instead of an exact date — a specific day would imply
+// more precision than the model has. "This week" is the Monday–Sunday
+// week containing today: a date 4+ days out can already be next week,
+// and calling that "this week" is wrong. Dates are Chico calendar
+// dates; parsing at local noon keeps day arithmetic off DST edges.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const localNoon = (date: string) => new Date(`${date}T12:00:00`);
+
+export function vagueEtaText(etaDate: string | null, today = localToday()): string {
+	if (etaDate === null) return 'More than a week away';
+	const days = Math.round((localNoon(etaDate).getTime() - localNoon(today).getTime()) / DAY_MS);
+	if (days <= 0) return 'Today';
+	if (days === 1) return 'Tomorrow';
+	if (days <= 3) return 'In 2–3 days';
+	const mondayOf = (date: string) => {
+		const d = localNoon(date);
+		d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+		return formatDateLocal(d);
+	};
+	if (mondayOf(etaDate) === mondayOf(today)) return 'Sometime this week';
+	if (days <= 7) return 'Next week';
+	return 'More than a week away';
+}
+
+/**
+ * Full estimate for the current closure, or unavailable when the trails
+ * are open / data is missing. The closure instant becomes its Chico
+ * calendar date here, once: weather days are Chico days, and a closure
+ * recorded in the evening Pacific is already the next day in UTC.
+ */
 export async function getReopeningEstimate(
 	current: CurrentStatus,
-	fetchImpl: typeof fetch = fetch
+	options: { fetchImpl?: typeof fetch; today?: string } = {}
 ): Promise<ReopeningEstimate | ReopeningUnavailable> {
 	if (current.status !== 'Closed' || !current.since) return { available: false };
 
 	const closedSince = current.since;
 	if (isNaN(Date.parse(closedSince))) return { available: false };
 
+	const today = options.today ?? localToday();
+	const closedSinceDate = formatDateLocal(new Date(closedSince));
 	try {
-		const days = await getDailyWeather(shiftDate(closedSince.slice(0, 10), -LOOKBACK_DAYS), fetchImpl);
+		const days = await getDailyWeather(shiftDate(closedSinceDate, -LOOKBACK_DAYS), options.fetchImpl ?? fetch);
 		if (!days.length) return { available: false };
-		return estimateReopening(days, closedSince);
+		const result = estimateReopening(days, closedSinceDate, today);
+		return { available: true, ...result, closedSince, etaText: vagueEtaText(result.estimatedDate, today) };
 	} catch (error) {
 		logWarn('Failed to estimate trail reopening', error);
 		return { available: false };

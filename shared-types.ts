@@ -43,6 +43,8 @@ export type ReopeningEstimate = {
 	available: true;
 	/** first day the trails are expected to be dry enough, YYYY-MM-DD; null when not within the forecast */
 	estimatedDate: string | null;
+	/** the estimate as a vague window ("Tomorrow", "Next week", …), computed against the Chico date */
+	etaText: string;
 	/** when the current closure began (ISO timestamp from the status history) */
 	closedSince: string;
 	/** inches of rain since the closure, through today */

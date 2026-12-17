@@ -4,8 +4,8 @@ import DoNotDisturbOnRounded from '@mui/icons-material/DoNotDisturbOnRounded';
 import HelpRounded from '@mui/icons-material/HelpRounded';
 import { Box, Link, Paper, Skeleton, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
-import { DAY_MS, formatDuration } from '../util/Util';
-import { formatDateLocal } from '../../../../shared/format-date-local.js';
+import { formatDuration } from '../util/Util';
+import { apiGet } from '../util/api';
 import type { ReopeningEstimate, ReopeningUnavailable } from '../../../../shared-types.js';
 
 interface StatusCardProps {
@@ -18,31 +18,6 @@ interface StatusCardProps {
 }
 
 const sinceFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' });
-
-// a YYYY-MM-DD date parsed as local noon, so formatting it in
-// America/Los_Angeles never lands on the neighboring day
-const localNoon = (date: string) => new Date(`${date}T12:00:00`);
-
-// the drying model is a rough guess, so the card shows a vague window
-// instead of an exact date — a specific day would imply more precision
-// than the model has. "This week" is the Monday–Sunday week containing
-// today: a date 4+ days out can already be next week, and calling that
-// "this week" is wrong
-export const vagueEtaText = (etaDate: string | null, today = formatDateLocal(new Date())): string => {
-	if (etaDate === null) return 'More than a week away';
-	const days = Math.round((localNoon(etaDate).getTime() - localNoon(today).getTime()) / DAY_MS);
-	if (days <= 0) return 'Today';
-	if (days === 1) return 'Tomorrow';
-	if (days <= 3) return 'In 2–3 days';
-	const mondayOf = (date: string) => {
-		const d = localNoon(date);
-		d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-		return formatDateLocal(d);
-	};
-	if (mondayOf(etaDate) === mondayOf(today)) return 'Sometime this week';
-	if (days <= 7) return 'Next week';
-	return 'More than a week away';
-};
 
 const relativeTime = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
@@ -82,10 +57,9 @@ export const StatusCard: React.FC<StatusCardProps> = ({ status, lastCheck, loadi
 		if (status !== 'Closed' || loading) return;
 		let cancelled = false;
 		setEtaLoading(true);
-		fetch('/api/reopening')
-			.then((res) => (res.ok ? res.json() : null))
-			.then((data: ReopeningEstimate | ReopeningUnavailable | null) => {
-				if (!cancelled) setEstimate(data?.available ? data : null);
+		apiGet<ReopeningEstimate | ReopeningUnavailable>('/api/reopening')
+			.then((data) => {
+				if (!cancelled) setEstimate(data.available ? data : null);
 			})
 			.catch(() => {})
 			.finally(() => {
@@ -96,8 +70,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({ status, lastCheck, loadi
 		};
 	}, [status, loading]);
 
-	const etaDate = estimate?.estimatedDate ?? null;
-	const etaText = vagueEtaText(etaDate, formatDateLocal(new Date(now)));
+	const etaText = estimate?.etaText ?? '';
 	const etaParts: string[] = [];
 	if (estimate) {
 		etaParts.push(`${estimate.rainInches} in of rain since ${sinceFormat.format(new Date(estimate.closedSince))}`);

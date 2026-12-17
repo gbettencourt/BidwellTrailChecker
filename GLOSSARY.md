@@ -36,3 +36,8 @@ published, so the alert link never shows the old status.
 **Notification** — a message telling a subscriber or the admin something
 happened: a status change, a welcome, a signup, a trail report. One
 module delivers all of them.
+
+**Reopening estimate** — the drying model's vague window for when
+closed trails reopen ("Tomorrow", "Next week"), never an exact date:
+the model errs on staying closed rather than giving false hope, and
+the City decides. Dates are Chico calendar dates.
