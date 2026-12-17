@@ -61,8 +61,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, initialData }) => {
 	const metadataSiteUrl = initialData?.siteUrl ?? (initialUrl ? 'https://chicomtb.com' : window.location.origin);
 	const metadata = (
 		<ClientPageMetadata
-			status={normalizeTrailStatus(initialData?.trailStatus, 'Unknown')}
-			lastCheck={initialData?.lastCheck}
+			status={normalizeTrailStatus(initialData?.currentStatus.status, 'Unknown')}
+			lastCheck={initialData?.currentStatus.lastCheck ?? undefined}
 			siteUrl={metadataSiteUrl}
 		/>
 	);

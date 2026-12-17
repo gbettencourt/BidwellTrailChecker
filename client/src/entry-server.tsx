@@ -16,7 +16,14 @@ export function renderApp(url: string, initialData: AppInitialData) {
 		return '';
 	});
 	const metadata = renderToStaticMarkup(
-		<PageMetadata {...renderPageMetadata(url, initialData.trailStatus, initialData.lastCheck, initialData.siteUrl)} />
+		<PageMetadata
+			{...renderPageMetadata(
+				url,
+				initialData.currentStatus.status,
+				initialData.currentStatus.lastCheck ?? undefined,
+				initialData.siteUrl
+			)}
+		/>
 	);
 
 	return { markup, styles: styles.join(''), metadata };

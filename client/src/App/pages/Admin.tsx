@@ -3,7 +3,7 @@ import AutoModeRounded from '@mui/icons-material/AutoModeRounded';
 import LockOpenRounded from '@mui/icons-material/LockOpenRounded';
 import LockRounded from '@mui/icons-material/LockRounded';
 import React, { useEffect, useRef, useState } from 'react';
-import type { LogEntry, OverrideValue } from '../../../../shared-types.js';
+import type { CurrentStatus, LogEntry, OverrideValue } from '../../../../shared-types.js';
 
 type TestEmailStatus = 'open' | 'closed';
 type TestChannel = 'email' | 'sms';
@@ -12,6 +12,9 @@ type TestNotificationState = {
 	sending: TestChannel | null;
 	result: { channel: TestChannel; success: boolean; message: string } | null;
 };
+
+const formatWhen = (iso: string | null) =>
+	iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never';
 
 const MODE_LABELS: Record<OverrideValue, string> = {
 	auto: 'Following the city trail page',
@@ -101,6 +104,7 @@ export function AdminPage() {
 
 function AdminControls() {
 	const [savedOverride, setSavedOverride] = useState<OverrideValue>('auto');
+	const [current, setCurrent] = useState<CurrentStatus | null>(null);
 	const [override, setOverride] = useState<OverrideValue>('auto');
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
@@ -120,6 +124,7 @@ function AdminControls() {
 		const data = await res.json();
 		setOverride(data.override);
 		setSavedOverride(data.override);
+		setCurrent(data.current ?? null);
 		setLoading(false);
 	};
 
@@ -238,6 +243,14 @@ function AdminControls() {
 							<strong>{MODE_LABELS[savedOverride]}</strong>
 						)}
 					</Typography>
+					{current && (
+						<Typography color="text.secondary" sx={{ mt: 0.5 }}>
+							Site is asserting <strong>{current.status}</strong>
+							{current.since ? ` since ${formatWhen(current.since)}` : ''}
+							{current.source ? ` (${current.source === 'manual' ? 'manual override' : 'city page'})` : ''} · last city check{' '}
+							{formatWhen(current.lastCheck)}
+						</Typography>
+					)}
 				</Box>
 
 				<ToggleButtonGroup

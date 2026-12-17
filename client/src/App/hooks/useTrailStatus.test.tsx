@@ -1,13 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { useTrailStatus } from './useTrailStatus';
+import type { CurrentStatus } from '../../../../shared-types.js';
 
-const Probe: React.FC<{ initial?: { trailStatus: string; lastCheck: string } }> = ({ initial }) => {
-	const { status, lastCheck, loading, retry } = useTrailStatus(initial);
+const seed = (status: CurrentStatus['status'], lastCheck: string | null, since: string | null = null): CurrentStatus => ({
+	status,
+	since,
+	source: since ? 'auto' : null,
+	override: 'auto',
+	lastCheck
+});
+
+const Probe: React.FC<{ initial?: CurrentStatus }> = ({ initial }) => {
+	const { status, lastCheck, since, loading, retry } = useTrailStatus(initial);
 	return (
 		<div>
 			<span data-testid="status">{status}</span>
 			<span data-testid="last-check">{lastCheck}</span>
+			<span data-testid="since">{since ?? ''}</span>
 			<span data-testid="loading">{String(loading)}</span>
 			<button onClick={() => void retry()}>Retry</button>
 		</div>
@@ -23,13 +33,25 @@ describe('useTrailStatus', () => {
 	it('shows the seeded status, then refreshes from the API', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn().mockResolvedValue({ ok: true, json: async () => ({ trailStatus: 'Open', lastCheck: '2026-11-19T10:00:00.000Z' }) })
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					trailStatus: 'Open',
+					lastCheck: '2026-11-19T10:00:00.000Z',
+					since: '2026-11-19T09:30:00.000Z',
+					source: 'auto',
+					override: 'auto'
+				})
+			})
 		);
-		render(<Probe initial={{ trailStatus: 'Closed', lastCheck: '2026-11-19T09:00:00.000Z' }} />);
+		render(<Probe initial={seed('Closed', '2026-11-19T09:00:00.000Z', '2026-11-16T12:00:00.000Z')} />);
 		expect(screen.getByTestId('status')).toHaveTextContent('Closed');
+		expect(screen.getByTestId('since')).toHaveTextContent('2026-11-16T12:00:00.000Z');
 		expect(screen.getByTestId('loading')).toHaveTextContent('false');
 		await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Open'));
 		expect(screen.getByTestId('last-check')).toHaveTextContent('2026-11-19T10:00:00.000Z');
+		// since refreshes with the status, so a flip while the page is open stays honest
+		expect(screen.getByTestId('since')).toHaveTextContent('2026-11-19T09:30:00.000Z');
 	});
 
 	it('starts loading and fetches when there is no seed', async () => {
@@ -47,7 +69,7 @@ describe('useTrailStatus', () => {
 	it('reports unknown when the fetch fails', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
-		render(<Probe initial={{ trailStatus: 'Open', lastCheck: '' }} />);
+		render(<Probe initial={seed('Open', null)} />);
 		await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('unknown'));
 		expect(screen.getByTestId('loading')).toHaveTextContent('false');
 	});

@@ -7,9 +7,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { CAPTCHA_MESSAGE, CaptchaField, useCaptcha } from '../components/CaptchaField';
 import { StatusCard } from '../components/StatusCard';
 import { useTrailStatus } from '../hooks/useTrailStatus';
-import { apiGet } from '../util/api';
 import { cleanPhoneNumber, EMAIL_PATTERN, extractEmailAddress, formatPhoneNumber, TRAIL_PAGE_URL } from '../util/Util';
-import type { StatusEvent, StatusHistory } from '../../../../shared-types.js';
 import type { AppInitialData } from '../app-data';
 
 interface FormValues {
@@ -22,8 +20,7 @@ interface FormValues {
 export const SignUp: React.FC<{ initialData?: AppInitialData }> = ({ initialData }) => {
 	const [isRegistered, setIsRegistered] = useState(false);
 	const [regError, setRegError] = useState('');
-	const { status: trailStatus, lastCheck: lastCheckTime, loading: statusLoading } = useTrailStatus(initialData);
-	const [statusSince, setStatusSince] = useState<StatusEvent | null>(initialData?.statusSince ?? null);
+	const { status: trailStatus, lastCheck: lastCheckTime, since, loading: statusLoading } = useTrailStatus(initialData?.currentStatus);
 	const [now, setNow] = useState(initialData?.renderedAt ?? Date.now());
 	const captcha = useCaptcha(initialData?.captchaCode);
 
@@ -48,10 +45,6 @@ export const SignUp: React.FC<{ initialData?: AppInitialData }> = ({ initialData
 
 	useEffect(() => {
 		setNow(Date.now());
-
-		apiGet<StatusHistory>('/api/statushistory')
-			.then((history) => setStatusSince(history.current))
-			.catch((error) => console.error('Failed to fetch status history:', error));
 	}, []);
 
 	const onSubmit = async (data: FormValues) => {
@@ -101,13 +94,7 @@ export const SignUp: React.FC<{ initialData?: AppInitialData }> = ({ initialData
 
 	return (
 		<Stack spacing={3}>
-			<StatusCard
-				status={trailStatus}
-				lastCheck={lastCheckTime}
-				loading={statusLoading}
-				since={statusSince?.status === trailStatus ? statusSince.at : undefined}
-				now={now}
-			/>
+			<StatusCard status={trailStatus} lastCheck={lastCheckTime} loading={statusLoading} since={since} now={now} />
 
 			<Paper sx={{ p: { xs: 3, sm: 4 } }}>
 				{isRegistered ? (
