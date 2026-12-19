@@ -27,9 +27,11 @@ const unsubscribeHeaders = (user: Subscriber) => ({
 });
 
 // subscribers alerted at once during a status change; matches the
-// pooled transporter's maxConnections. SES's account send rate is the
-// real ceiling — at ~300ms per send, 5 in flight is ~16/sec worst case.
-export const SEND_CONCURRENCY = 5;
+// pooled transporter's maxConnections. Sized to the SES account send
+// rate (14/sec): at ~300ms per send, 3 in flight is ~10/sec worst
+// case, safely under the limit — a throttled send would otherwise log
+// as a failed alert for that subscriber.
+export const SEND_CONCURRENCY = 3;
 
 export type TrailReport = {
 	type: 'status' | 'issue';
