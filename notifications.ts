@@ -26,6 +26,13 @@ const unsubscribeHeaders = (user: Subscriber) => ({
 	'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
 });
 
+// subscribers alerted at once during a status change; matches the
+// pooled transporter's maxConnections. Sized to the SES account send
+// rate (14/sec): at ~300ms per send, 3 in flight is ~10/sec worst
+// case, safely under the limit — a throttled send would otherwise log
+// as a failed alert for that subscriber.
+export const SEND_CONCURRENCY = 3;
+
 export type TrailReport = {
 	type: 'status' | 'issue';
 	location: string;
@@ -91,7 +98,7 @@ export class NotificationsModule {
 	 */
 	async notifyStatusChange(trailStatus: TrailStatus) {
 		const users = this.subscribers.list();
-		logInfo('sending notifications');
+		logInfo(`sending notifications to ${users.length} subscribers`);
 
 		const smsText = `Bidwell Trail Status Update. Trail status changed to: ${trailStatus}\n\nView trail status & map: ${process.env.APP_URL}`;
 		const counts = { emailSent: 0, emailFailed: 0, smsSent: 0, smsFailed: 0 };
@@ -99,34 +106,46 @@ export class NotificationsModule {
 		try {
 			const transporter = this.getTransporter(true);
 
-			for (const user of users) {
-				logInfo(`sending notification to: ${user.email}`);
+			// bounded worker pool: SEND_CONCURRENCY subscribers in flight,
+			// email-then-SMS sequential per subscriber (Twilio rate-limits
+			// SMS anyway). One completion line per subscriber keeps the
+			// log readable when sends interleave.
+			let next = 0;
+			const worker = async () => {
+				while (next < users.length) {
+					const user = users[next++];
+					const outcome: string[] = [];
 
-				if (user.skipMail) {
-					logInfo('skipMail=true');
-				} else {
-					try {
-						const info = await this.sendStatusEmail(trailStatus, user, transporter);
-						logInfo(`Message sent: ${info.messageId}`);
-						counts.emailSent++;
-					} catch (e) {
-						logError(e);
-						counts.emailFailed++;
+					if (user.skipMail) {
+						outcome.push('email skipped (skipMail)');
+					} else {
+						try {
+							const info = await this.sendStatusEmail(trailStatus, user, transporter);
+							outcome.push(`email sent (${info.messageId})`);
+							counts.emailSent++;
+						} catch (e) {
+							logError(e);
+							outcome.push('email failed');
+							counts.emailFailed++;
+						}
 					}
-				}
 
-				if (user.phone) {
-					logInfo(`${user.email} has phone ${user.phone}, sending sms`);
-					try {
-						const message = await this.sendSms(user.phone, smsText);
-						logInfo(message.sid);
-						counts.smsSent++;
-					} catch (e) {
-						logError(e);
-						counts.smsFailed++;
+					if (user.phone) {
+						try {
+							const message = await this.sendSms(user.phone, smsText);
+							outcome.push(`sms sent (${message.sid})`);
+							counts.smsSent++;
+						} catch (e) {
+							logError(e);
+							outcome.push('sms failed');
+							counts.smsFailed++;
+						}
 					}
+
+					logInfo(`notification to ${user.email}: ${outcome.join(', ')}`);
 				}
-			}
+			};
+			await Promise.all(Array.from({ length: Math.min(SEND_CONCURRENCY, users.length) }, worker));
 		} catch (e) {
 			logError('error sending emails', e);
 		}
@@ -226,7 +245,7 @@ export class NotificationsModule {
 			pass: process.env.SMTP_PWD
 		};
 		if (!process.env.SMTP_HOST) {
-			return nodemailer.createTransport({ service: 'Gmail', pool, auth });
+			return nodemailer.createTransport({ service: 'Gmail', pool, maxConnections: SEND_CONCURRENCY, auth });
 		}
 
 		const port = Number(process.env.SMTP_PORT) || 587;
@@ -236,6 +255,7 @@ export class NotificationsModule {
 			// 465 is TLS from the start; 587 upgrades with STARTTLS
 			secure: port === 465,
 			pool,
+			maxConnections: SEND_CONCURRENCY,
 			auth
 		});
 	}
