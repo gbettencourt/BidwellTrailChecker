@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { NotificationsModule, type MailTransport } from './notifications.js';
+import { NotificationsModule, SEND_CONCURRENCY, type MailTransport } from './notifications.js';
 import type { CurrentStatusModule } from './current-status.js';
 import type { Subscriber, SubscribersModule } from './subscribers.js';
 
@@ -54,11 +54,36 @@ beforeEach(() => {
 describe('notifyStatusChange', () => {
 	test('emails every subscriber except skipMail, texts those with phones', async () => {
 		await makeNotifications().notifyStatusChange('Open');
-		expect(sentMail.map((m) => m.to)).toEqual(['a@example.com', 'b@example.com']);
+		expect(sentMail.map((m) => m.to).sort()).toEqual(['a@example.com', 'b@example.com']);
 		expect(sentMail[0].subject).toBe('Bidwell trails are now OPEN');
 		expect(sentMail[0].headers?.['List-Unsubscribe']).toContain('/api/unsubscribe/oneclick?u=1');
-		expect(sentSms.map((s) => s.phone)).toEqual(['5551234567', '5559876543']);
+		expect(sentSms.map((s) => s.phone).sort()).toEqual(['5551234567', '5559876543']);
 		expect(sentSms[0].body).toContain('Trail status changed to: Open');
+	});
+
+	test('sends run in parallel up to the concurrency cap, never beyond', async () => {
+		subscribers = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, email: `u${i}@example.com`, phone: '' }));
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const slowTransport: MailTransport = {
+			sendMail: async (mail) => {
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				inFlight--;
+				sentMail.push(mail);
+				return { messageId: `fake-${sentMail.length}` };
+			}
+		};
+		const notifications = new NotificationsModule({
+			subscribers: { list: () => subscribers } as unknown as SubscribersModule,
+			status: { current: () => ({ status: 'Closed' }) } as unknown as CurrentStatusModule,
+			createTransport: () => slowTransport,
+			sendSmsMessage: async () => ({ sid: 'SMx' })
+		});
+		await notifications.notifyStatusChange('Open');
+		expect(sentMail.length).toBe(12);
+		expect(maxInFlight).toBe(SEND_CONCURRENCY);
 	});
 
 	test('one failure does not stop the rest, and it never rejects', async () => {
