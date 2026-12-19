@@ -12,6 +12,7 @@ import Checker from './checker.js';
 import { InvalidPhoneError, SubscribersModule } from './subscribers.js';
 import { fileURLToPath } from 'url';
 import { createAdminRouter } from './admin-router.js';
+import { loadAppInfo } from './app-info.js';
 import { logError, logInfo, logWarn } from './logger.js';
 import { CurrentStatusModule } from './current-status.js';
 import { NotificationsModule } from './notifications.js';
@@ -122,6 +123,13 @@ app.get('/sitemap.xml', (_req, res) => {
 
 // Serve the static files from the React app
 app.use(express.static(join(__dirname, '/client/build')));
+
+// what build is deployed — compare version against master to tell
+// whether a merge has actually gone live
+const appInfo = loadAppInfo(__dirname);
+app.get('/api/app/info', (_req, res) => {
+	res.json(appInfo);
+});
 
 app.get('/api/trailstatus', (req, res) => {
 	const current = status.current();
