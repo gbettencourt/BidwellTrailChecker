@@ -17,7 +17,7 @@
 // Env: SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PWD/SMTP_FROM_EMAIL come from
 // the repo .env (real SES credentials — that's the point). For SMS,
 // SMS_SID/SMS_TOKEN must be Twilio *test* credentials; the script sends
-// from the magic number 5005550006 and refuses to run SMS without
+// from/to the magic number 5005550006 and refuses to run SMS without
 // --twilio-test confirming that's what you set. Without --sms-fraction
 // no SMS is sent and Twilio env is ignored.
 import { spawn } from 'node:child_process';
@@ -56,7 +56,8 @@ const dir = mkdtempSync(join(tmpdir(), 'btc-load-test-'));
 const users = Array.from({ length: count }, (_, i) => ({
 	id: i + 1,
 	email: `success+loadtest${i}@simulator.amazonses.com`,
-	phone: i < Math.round(count * smsFraction) ? `555${String(1000000 + i)}` : ''
+	// Twilio test credentials only accept magic To numbers; 5005550006 is the valid one
+	phone: i < Math.round(count * smsFraction) ? '5005550006' : ''
 }));
 writeFileSync(join(dir, 'db.json'), JSON.stringify({ users, nextId: count + 1 }, null, '\t'));
 writeFileSync(join(dir, 'trailOverride.json'), JSON.stringify({ override: 'closed' }));
