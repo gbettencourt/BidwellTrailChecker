@@ -127,6 +127,13 @@ export const StatusCard: React.FC<StatusCardProps> = ({ status, lastCheck, loadi
 							</Link>
 						</Stack>
 					</Stack>
+					{!isOpen && isKnown && (
+						<Typography sx={{ mt: 2 }}>
+							<Link component={RouterLink} to="/nearby" underline="hover" sx={{ fontWeight: 600 }}>
+								Other places to ride nearby →
+							</Link>
+						</Typography>
+					)}
 					{!isOpen && isKnown && (etaLoading || estimate) && (
 						<Box sx={{ mt: 2.5, pt: 2, borderTop: 1, borderColor: 'divider' }}>
 							{etaLoading ? (

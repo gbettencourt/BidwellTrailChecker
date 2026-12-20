@@ -31,6 +31,7 @@ const AdminPage = lazy(() => import('./pages/Admin').then((m) => ({ default: m.A
 const StatusHistory = lazy(() => import('./pages/StatusHistory').then((m) => ({ default: m.StatusHistory })));
 const TrailReportPage = lazy(() => import('./pages/TrailReport').then((m) => ({ default: m.TrailReportPage })));
 const About = lazy(() => import('./pages/About').then((m) => ({ default: m.About })));
+const Nearby = lazy(() => import('./pages/Nearby').then((m) => ({ default: m.Nearby })));
 import { theme } from './theme';
 import { TRAIL_PAGE_URL } from './util/Util';
 import { normalizeTrailStatus } from './util/api';
@@ -49,6 +50,7 @@ type AppProps = {
 export const PAGE_ELEMENTS: Record<string, (initialData?: AppInitialData) => ReactNode> = {
 	'/': (initialData) => <SignUp initialData={initialData} />,
 	'/map': (initialData) => <MapPage initialData={initialData} />,
+	'/nearby': () => <Nearby />,
 	'/history': () => <StatusHistory />,
 	'/report': () => <TrailReportPage />,
 	'/about': () => <About />,
@@ -99,10 +101,11 @@ type LayoutProps = {
 	children: ReactNode;
 };
 
-// header nav: Map, History, Report, About. On small screens the inline links
+// header nav: Map, Nearby, History, Report, About. On small screens the inline links
 // collapse into a hamburger menu so the title and GitHub link keep room.
 const NAV_ITEMS: { label: string; to: string; icon?: ReactNode }[] = [
 	{ label: 'Map', to: '/map', icon: <MapOutlined /> },
+	{ label: 'Nearby', to: '/nearby' },
 	{ label: 'History', to: '/history', icon: <HistoryIcon /> },
 	{ label: 'Report', to: '/report' },
 	{ label: 'About', to: '/about' }
