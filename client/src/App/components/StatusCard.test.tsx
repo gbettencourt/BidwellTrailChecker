@@ -53,12 +53,14 @@ describe('StatusCard', () => {
 		expect(screen.getByText('Checked 5 minutes ago')).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: 'View map →' })).toHaveAttribute('href', '/map');
 		expect(screen.getByRole('link', { name: 'View history →' })).toHaveAttribute('href', '/history');
+		expect(screen.queryByRole('link', { name: 'Other places to ride nearby →' })).not.toBeInTheDocument();
 	});
 
 	it('shows the closed status with how long it has been closed', async () => {
 		renderCard({ status: 'Closed', since: '2026-11-15T10:00:00Z' });
 		expect(screen.getByText('Closed')).toBeInTheDocument();
 		expect(screen.getByText('Closed since Sun, Nov 15 (10 hours)')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Other places to ride nearby →' })).toHaveAttribute('href', '/nearby');
 		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 	});
 

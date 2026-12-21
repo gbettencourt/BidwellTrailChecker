@@ -28,6 +28,7 @@ describe('route table', () => {
 		expect(locs).toEqual([
 			'https://www.chicomtb.com/',
 			'https://www.chicomtb.com/map',
+			'https://www.chicomtb.com/nearby',
 			'https://www.chicomtb.com/history',
 			'https://www.chicomtb.com/report',
 			'https://www.chicomtb.com/about'

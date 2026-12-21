@@ -40,6 +40,14 @@ export const PAGE_ROUTES: PageRoute[] = [
 			'Explore bike-legal trails in Upper Bidwell Park, Chico, California, including trails that remain open during park closures.'
 	},
 	{
+		path: '/nearby',
+		render: 'shell',
+		title: 'Nearby Trail Networks: Lake Oroville & Colby Mountain | Bidwell Trail Checker',
+		description:
+			'Other places to ride near Chico when Upper Bidwell Park is closed or for a change: the Lake Oroville trails and Colby Mountain, with links to official trail status and maps.',
+		heading: 'Nearby trail networks'
+	},
+	{
 		path: '/history',
 		render: 'shell',
 		title: 'Bidwell Park Trail Status History | Bidwell Trail Checker',
